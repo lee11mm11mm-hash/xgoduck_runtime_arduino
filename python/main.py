@@ -61,6 +61,18 @@ def voice_dispatch(method, path, body):
         return access.speech(**body)
     if method == 'POST' and path == '/cancel':
         return access.cancel('voice session suspended')
+    if method == 'POST' and path == '/autonomy/perception':
+        return access.autonomy.update_perception(body)
+    if method == 'POST' and path == '/autonomy/mode':
+        if not isinstance(body, dict) or 'mode' not in body:
+            raise ValueError('mode is required')
+        return access.set_autonomy_mode(
+            body['mode'],
+            reason=body.get('reason', ''),
+            auto_stand=bool(body.get('auto_stand', False)),
+        )
+    if method == 'GET' and path == '/autonomy/status':
+        return access.autonomy.status()
     raise ValueError('Unknown motion IPC route')
 motion_port = int(os.environ.get('DUCK_MOTION_PORT', 9531))
 voice_port = int(os.environ.get('DUCK_VOICE_PORT', 9530))
@@ -85,6 +97,8 @@ access.gamepad = gamepad_control
 tof = ToFMonitor(retry=1.)
 avoidance = ForwardAvoidance(tof, settings_path=DATA / 'obstacle-avoidance.json')
 controller.attach_forward_avoidance(avoidance)
+access.tof_reader = tof.status
+access.speak_callback = lambda speak: request(voice_port, token, '/robot-speech', speak, timeout=5)
 bridge_recovery = BridgeRecovery(controller, {
     'duck_state': controller.receive,
     'duck_diagnostics': controller.receive_diagnostics,
@@ -228,10 +242,40 @@ def app_version():
     return {'version': version or None}
 
 
+def autonomy_status():
+    return dict(access.autonomy.status(), voice_reply_mode=voice_config.get()['voice_reply_mode'])
+
+def autonomy_update(request: Request, body: dict):
+    origin = request.headers.get('origin')
+    if (request.headers.get('x-duck-cockpit') != '1' and request.headers.get('x-device-test') != '1') or (
+            origin and urlsplit(origin).netloc != request.headers.get('host')):
+        raise HTTPException(403, 'Request origin mismatch.')
+    if not isinstance(body, dict):
+        raise HTTPException(400, 'Invalid autonomy payload.')
+    try:
+        if 'voice_reply_mode' in body:
+            mode_val = body['voice_reply_mode']
+            try:
+                voice.call('/voice-mode', {'voice_reply_mode': mode_val})
+            except OSError:
+                voice_config.update({'voice_reply_mode': mode_val})
+            access.autonomy.update_perception({'voice_reply_mode': mode_val})
+        if 'mode' in body:
+            access.set_autonomy_mode(
+                body['mode'],
+                reason=body.get('reason', ''),
+                auto_stand=bool(body.get('auto_stand', False)),
+            )
+        return autonomy_status()
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+
 ui.expose_api('GET', '/api/version', app_version)
 ui.expose_api('GET', '/api/status', controller.status)
 ui.expose_api('GET', '/api/tof/status', tof.status)
 ui.expose_api('GET', '/api/voice/status', voice.status)
+ui.expose_api('GET', '/api/autonomy/status', autonomy_status)
+ui.expose_api('POST', '/api/autonomy', autonomy_update)
 register_voice_region(ui, voice, voice_config)
 ui.expose_api('POST', '/api/mode', mode)
 ui.expose_api('POST', '/api/heading-hold', heading_hold)

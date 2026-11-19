@@ -21,6 +21,9 @@ from connection_sounds import ConnectionSounds
 from duck_sound import DuckSoundPlayer
 from capture_channels import CaptureChannels, hardware_channels
 from audio_devices import capture_capabilities, aec_playback_transform
+from sound_localization import SoundLocalizer
+from vision_tracker import LocalVisionTracker
+from robot_speech import compose_robot_phrase
 
 
 class Runtime:
@@ -42,8 +45,68 @@ class Runtime:
         self.next_attempt = 0.
         self.session_settings = None
         self.audio_ready = False
-        self.capture_channels = CaptureChannels()
+        self.sound_localizer = SoundLocalizer(is_suppressed=self._is_self_speaking)
+        self.vision_tracker = None
+        self.autonomy_mode = 'off'
+        self._offline_speaking_until = float('-inf')
+        self.capture_channels = CaptureChannels(stereo_observer=self.sound_localizer.observe)
         self.connection_sounds = ConnectionSounds(self.play_connection_sound)
+
+    def _is_self_speaking(self):
+        if time.monotonic() < self._offline_speaking_until:
+            return True
+        app = self.app
+        rs = getattr(app, 'robot_speech', None)
+        return bool(rs is not None and rs.self_speaking_active())
+
+    def _on_vlm_insight(self, insight):
+        mood = (insight or {}).get('mood', 'chirp')
+        summary = (insight or {}).get('summary', '')
+        print('[vision-vlm]', insight, flush=True)
+        try:
+            self.play_robot_speech(mood, summary)
+        except Exception:
+            pass
+
+    def play_robot_speech(self, emotion='chirp', text=''):
+        if self.gate is not None and self.gate.busy():
+            return {'status': 'busy', 'reason': 'media audio busy'}
+        app = self.app
+        if app is not None and self.audio_ready and getattr(app, 'robot_speech', None) is not None:
+            return app.robot_speech.call_event(
+                emotion, text, mouth=self.mouth, session=getattr(app, '_duck_session', None))
+        # Offline / unbound pet vocalization fallback (3B) via ALSA under AudioGate.
+        if self.gate is None or self.bench is None or self.stop.is_set():
+            return {'status': 'skipped', 'reason': 'audio unavailable'}
+        cfg = self.config.get()
+        output = select_audio(usb_audio_cards(), 'output', cfg['output_device'])
+        rate = 16000
+        phrase = compose_robot_phrase(
+            emotion=emotion, text=text,
+            identity=os.environ.get('DUCK_DEVICE_ID', 'XGO-Duck'),
+            rate=rate, gain_db=cfg['output_gain_db'],
+        )
+        token = self.gate.acquire(timeout=2.0)
+        try:
+            with self.bench.lock:
+                if self.stop.is_set() or self.bench.closed or self.bench.audio or self.bench.tts_busy:
+                    return {'status': 'busy', 'reason': 'bench busy'}
+                self.volume.apply()
+                self._offline_speaking_until = time.monotonic() + phrase['duration_s'] + 0.45
+                subprocess.run(
+                    ['aplay', '-q', '-D', f'plughw:{output["card"]},0',
+                     '-t', 'raw', '-f', 'S16_LE', '-r', str(rate), '-c', '1', '-'],
+                    input=self.volume.pcm(phrase['pcm']),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    check=True, timeout=max(4.0, phrase['duration_s'] + 2.0),
+                )
+            self._offline_speaking_until = time.monotonic() + 0.35
+            return {'status': 'success', 'speech': dict(state='completed', mode='offline',
+                                                        emotion=phrase['emotion'],
+                                                        syllables=phrase['syllables'],
+                                                        duration_s=phrase['duration_s'])}
+        finally:
+            self.gate.release(token)
 
     def update(self, **values):
         with self.info_lock:
@@ -67,6 +130,10 @@ class Runtime:
                         aec_output_headroom_db=self.config.get()['aec_output_headroom_db'],
                         tts_mouth_enabled=self.config.get()['tts_mouth_enabled'],
                         tts_mouth=self.mouth.status(),
+                        voice_reply_mode=self.config.get()['voice_reply_mode'],
+                        robot_speech=dict(getattr(getattr(self.app, 'robot_speech', None), 'last', {'state': 'idle'})),
+                        doa=self.sound_localizer.status(),
+                        vision=self.vision_tracker.status() if self.vision_tracker is not None else None,
                         duck_sound=dict(getattr(getattr(self.app, 'duck_sounds', None), 'last', {'state': 'idle'})),
                         connection_sounds=self.connection_sounds.status(),
                         audio_playback=playback,
@@ -192,12 +259,13 @@ class Runtime:
         DuckApplication = application_type(Application, self)
         USBVision = vision_type()
         (private_directory() / 'language.ini').write_text(cfg['language'])
-        self.capture_channels = CaptureChannels(channels, cfg['input_channel_mode'])
+        self.capture_channels = CaptureChannels(channels, cfg['input_channel_mode'],
+                                                stereo_observer=self.sound_localizer.observe)
         wake_phrase, wakeword = wake_profile(cfg)
         app = DuckApplication(dict(ota_url=ota_url(cfg), enable_wakeword=cfg['enable_wakeword'] and self.audio_ready,
             enable_aec=cfg['enable_aec'], enable_camera=cfg['enable_camera'], enable_robot=True,
             audio_available=self.audio_ready, provisioned_mqtt=dict(self.onboarding.mqtt),
-            provisioned_bound=self.onboarding.bound, **audio_options,
+            provisioned_bound=self.onboarding.bound, voice_reply_mode=cfg['voice_reply_mode'], **audio_options,
             send_wake_word_data=False, auto_start_chat=False, ambient_sound={'enabled': False},
             audio=dict(output_sample_rate=16000, input_device=input_index, output_device=output_index,
                        input_channels=channels, input_latency=.32, output_latency=.5, prebuffer_ms=1000, aec_ref_delay_ms=500),
@@ -287,6 +355,13 @@ class Runtime:
                 return app.duck_sounds.call(kind)
             self.bench.audio_start('playing', source=f'duck-{kind}')
             return {'ok': True}
+        if method == 'POST' and path == '/robot-speech':
+            emotion = body.get('emotion', 'chirp') if isinstance(body, dict) else 'chirp'
+            text = body.get('text', '') if isinstance(body, dict) else ''
+            return self.play_robot_speech(emotion, text)
+        if method == 'POST' and path == '/voice-mode':
+            mode = body.get('voice_reply_mode') if isinstance(body, dict) else None
+            return self.config.update({'voice_reply_mode': mode})
         if method == 'POST' and path == '/stop':
             self.loop.call_soon_threadsafe(self.stop.set)
             return {'ok': True}
@@ -297,6 +372,12 @@ class Runtime:
         from voice_media import AudioGate, MediaBench, start_media
         self.gate = AudioGate(self)
         self.bench = MediaBench(self.config, self.volume, self.gate)
+        self.vision_tracker = LocalVisionTracker(
+            self.bench,
+            vision_client_getter=lambda: getattr(self.app, 'vision', None),
+            on_vlm_insight=self._on_vlm_insight,
+        )
+        self.vision_tracker.start()
         media, media_thread = start_media(self.bench, int(os.environ.get('DUCK_MEDIA_PORT', 9528)))
         ipc = JsonServer(int(os.environ.get('DUCK_VOICE_PORT', 9530)), self.token, self.dispatch)
         ipc.start()
@@ -311,8 +392,16 @@ class Runtime:
                     onboarding_task.result()
                     raise RuntimeError('Onboarding lifecycle stopped unexpectedly.')
                 settings = ({k: v for k, v in cfg.items()
-                             if k not in ('volume', 'voice_motion_enabled', 'remote_motion_enabled')},
+                             if k not in ('volume', 'voice_motion_enabled', 'remote_motion_enabled',
+                                          'voice_reply_mode', 'doa_enabled', 'doa_mic_spacing_m',
+                                          'doa_swap_channels', 'doa_invert_right', 'vision_tracking_enabled')},
                             self.onboarding.generation)
+                self.sound_localizer.configure(
+                    enabled=cfg['doa_enabled'],
+                    mic_spacing_m=cfg['doa_mic_spacing_m'],
+                    swap_channels=cfg['doa_swap_channels'],
+                    invert_right=cfg['doa_invert_right'],
+                )
                 if settings != self.session_settings:
                     await self.stop_session()
                     self.session_settings = settings
@@ -342,6 +431,27 @@ class Runtime:
                     session_id = (self.app._duck_session if self.app is not None and ready
                                   and not getattr(self.app, '_closing', False) else None)
                     await asyncio.to_thread(request, self.motion_port, self.token, '/heartbeat', {'session': session_id}, .3)
+                    chat_state = getattr(self.app, 'state', 'idle') if self.app is not None else 'idle'
+                    perception = dict(
+                        doa=self.sound_localizer.status(),
+                        vision=self.vision_tracker.status() if self.vision_tracker is not None else None,
+                        chat_state=chat_state,
+                        voice_reply_mode=cfg['voice_reply_mode'],
+                    )
+                    reply = await asyncio.to_thread(
+                        request, self.motion_port, self.token, '/autonomy/perception', perception, .3)
+                    if isinstance(reply, dict):
+                        self.autonomy_mode = reply.get('mode', 'off')
+                        auto_state = reply.get('state', 'idle')
+                        self.sound_localizer.configure(
+                            locomotion_active=(auto_state in ('wander', 'avoid')))
+                        if self.vision_tracker is not None:
+                            self.vision_tracker.set_active(
+                                self.autonomy_mode in ('companion', 'roam')
+                                and cfg['enable_camera'] and cfg['vision_tracking_enabled'],
+                                camera_moving=(auto_state in ('wander', 'avoid', 'orient_sound')),
+                                chat_idle=(chat_state == 'idle'),
+                            )
                 except (OSError, ValueError):
                     pass
                 parent = os.environ.get('DUCK_PARENT_PID')
@@ -352,6 +462,8 @@ class Runtime:
                 except asyncio.TimeoutError:
                     pass
         finally:
+            if self.vision_tracker is not None:
+                await asyncio.to_thread(self.vision_tracker.close)
             await self.connection_sounds.close()
             await self.stop_session()
             await asyncio.to_thread(self.mouth.close)

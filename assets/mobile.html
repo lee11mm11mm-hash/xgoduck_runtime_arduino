@@ -131,6 +131,13 @@
             <button type="button" data-duck-sound="wheee" data-i18n="duckWheee" disabled>兴奋</button>
           </div>
           <p id="duckSoundStatus" class="duck-call-status" role="status"></p>
+          <div id="autonomyControls" class="autonomy-row" role="group" aria-label="自主模式与机器人语" data-i18n-aria-label="autonomyTitle">
+            <button type="button" data-autonomy="off" aria-pressed="true" data-i18n="autonomyOff">自主：关</button>
+            <button type="button" data-autonomy="companion" aria-pressed="false" data-i18n="autonomyCompanion">原地伴随</button>
+            <button type="button" data-autonomy="roam" aria-pressed="false" data-i18n="autonomyRoam">自主漫游</button>
+            <button id="voiceReplyMode" type="button" role="switch" aria-checked="true" data-i18n="voiceModeRobotese">机器人鸭语</button>
+          </div>
+          <p id="autonomyStatus" class="autonomy-status" role="status"></p>
         </div>
         <button type="button" class="stop-action" data-motion="stop" data-i18n="actionStop" disabled>停止移动</button>
         <button id="openActions" class="compact-only" type="button" aria-haspopup="dialog" aria-controls="actionsDialog" data-i18n="moreActions">更多</button>

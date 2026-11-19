@@ -76,6 +76,13 @@ class DuckThing(Thing):
         self.add_method('GetToF', '读取前方ToF距离和8×8测距阵列，单位mm；报告有效性、帧号和帧龄。'
                         '测距不可用时说明原因，不把空值当0；只能测距离，不能据此识别物体，不启动运动',
                         [], lambda _: self.read_tof())
+        self.add_method('SetAutonomy', '切换自主模式：off关闭、companion原地伴随(听声看人不动脚)、roam自主漫游(ToF避障巡游+声视互动)',
+                        [p('mode', 'off/companion/roam', ValueType.STRING)],
+                        lambda a: self.set_autonomy(a['mode'].get_value()))
+        if settings is not None:
+            self.add_method('SetVoiceMode', '切换语音回复模式：robotese仿生鸭语(听懂人话但不说人话)、human普通人声TTS',
+                            [p('mode', 'robotese/human', ValueType.STRING)],
+                            lambda a: self.set_voice_mode(settings, a['mode'].get_value()))
         self.add_method('Stop', '立即停止当前动作并清空排队，速度归零，保留平衡控制', [], lambda _: self.action(kind='stop'))
         self.add_method('TorqueOff', '释放所有舵机，双足机器人可能倒下；仅在明确要求卸力时使用', [],
                         lambda _: self.action(kind='torque_off'))
@@ -107,6 +114,20 @@ class DuckThing(Thing):
                     right_kick=motion.get('right_kick', {}), pick=motion.get('pick', {}),
                     roulade=motion.get('roulade', {}), obstacle_avoidance=motion.get('obstacle_avoidance', {}),
                     error=' '.join(problem for problem in problems if problem))
+
+    def set_autonomy(self, mode):
+        if not isinstance(mode, str) or mode not in ('off', 'companion', 'roam'):
+            raise ValueError('mode must be off, companion, or roam')
+        result = request(self.port, self.token, '/autonomy/mode', {'mode': mode, 'auto_stand': mode == 'roam'})
+        return dict(status='success', autonomy=result, message=result.get('reason') or f'Autonomy set to {mode}.')
+
+    @staticmethod
+    def set_voice_mode(settings, mode):
+        if not isinstance(mode, str) or mode not in ('robotese', 'human'):
+            raise ValueError('mode must be robotese or human')
+        settings.update({'voice_reply_mode': mode})
+        return dict(status='success', voice_reply_mode=mode,
+                    message='已切换为机器人鸭语模式（听懂人话，不说人话）。' if mode == 'robotese' else '已切换为普通人声回复模式。')
 
     def read_tof(self):
         data = request(self.port, self.token, '/tof')

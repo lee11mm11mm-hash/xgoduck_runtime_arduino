@@ -15,7 +15,9 @@ DEFAULTS = dict(enabled=True, language='cn', enable_wakeword=True, enable_aec=Fa
                 volume=60, enable_camera=True, ota_url='', camera_device=None, remote_motion_enabled=False,
                 cloud_region=None, input_auto_gain=None, input_gain_db=0, output_gain_db=0,
                 tts_mouth_enabled=True, input_channel_mode='auto', input_sample_rate=None,
-                aec_output_headroom_db=0)
+                aec_output_headroom_db=0, voice_reply_mode='robotese',
+                doa_enabled=True, doa_mic_spacing_m=0.05, doa_swap_channels=False, doa_invert_right=False,
+                vision_tracking_enabled=True)
 
 
 def wake_profile(config):
@@ -57,6 +59,11 @@ class VoiceConfig:
             if key == 'aec_output_headroom_db' and (isinstance(value, bool)
                     or not isinstance(value, (int, float)) or not 0 <= value <= 18):
                 raise ValueError('aec_output_headroom_db must be 0–18 dB')
+            if key == 'voice_reply_mode' and value not in ('robotese', 'human'):
+                raise ValueError('voice_reply_mode must be robotese/human')
+            if key == 'doa_mic_spacing_m' and (isinstance(value, bool)
+                    or not isinstance(value, (int, float)) or not 0.02 <= value <= 0.20):
+                raise ValueError('doa_mic_spacing_m must be 0.02–0.20 meters')
             if key == 'input_channel_mode' and value not in ('auto', 'left', 'right', 'average'):
                 raise ValueError('input_channel_mode must be auto/left/right/average')
             if key == 'input_sample_rate' and value is not None and (

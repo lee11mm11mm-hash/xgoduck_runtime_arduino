@@ -1,12 +1,14 @@
 (() => {
   const $=id=>document.getElementById(id), t=window.DuckI18n.t;
-  let media=null,robot=null,gamepad=null,streaming=false,cameraBusy=false,lightBusy=false,mediaBusy=false,usbBusy=false;
+  let media=null,robot=null,gamepad=null,autonomy=null,streaming=false,cameraBusy=false,lightBusy=false,mediaBusy=false,usbBusy=false,autonomyBusy=false;
   let volumeDirty=false,volumeSaving=false,pendingVolume=null;
   let live=null,wake=null,noticeTimer=null,audioContext=null,mediaRevision=0,usbRevision=0,activePanel='quick',speakerTesting=false;
   let audioState='listenIdle',audioValues={};
   let duckCall=null;
   let chosenHud,previousHud;
   const duckSounds=[...document.querySelectorAll('[data-duck-sound]')];
+  const autonomyButtons=[...document.querySelectorAll('[data-autonomy]')];
+  const voiceReplyButton=$('voiceReplyMode');
   const compactLayout=window.matchMedia('(max-width:600px), (max-width:1080px) and (max-height:520px), (pointer:coarse) and (max-width:1080px)');
   const topHud=document.querySelector('.top'),bottomHud=document.querySelector('.bottom');
   const cameraControls=document.querySelector('.camera-controls'),viewButton=$('clean'),restoreHud=$('restoreHud');
@@ -97,6 +99,7 @@
     $('speakerLabel').textContent=t(speakerTesting&&mediaBusy?'speakerPreparing':speakerPlaying?'stopSpeakerTest':'testSpeaker');
     $('speakerTest').title=t(speakerPlaying?'speakerPlayingHint':'speakerTestHint');
     renderDuckSounds(a,busy);
+    renderAutonomy();
     $('testSpeaker').disabled=$('testMic').disabled=busy||!a?.available||a.state!=='idle';
     volumeSlider.disabled=!!live||(mediaBusy&&!volumeSaving)||!a?.available;
     $('voiceFile').disabled=busy||!a?.available||a.state!=='idle';
@@ -349,17 +352,69 @@
   if(window.ResizeObserver){const observer=new ResizeObserver(layout);observer.observe(topHud);observer.observe(bottomHud);}
   window.addEventListener('resize',layout);layout();
   compactLayout.addEventListener('change',placeControls);placeControls();
+  function renderAutonomy(){
+    const mode=autonomy?.mode||'off';
+    const voiceMode=autonomy?.voice_reply_mode||'robotese';
+    for(const button of autonomyButtons){
+      const active=button.dataset.autonomy===mode;
+      button.setAttribute('aria-pressed',String(active));
+      button.classList.toggle('active',active);
+      button.disabled=autonomyBusy||!robot;
+    }
+    if(voiceReplyButton){
+      const isRobotese=voiceMode==='robotese';
+      voiceReplyButton.setAttribute('aria-checked',String(isRobotese));
+      voiceReplyButton.classList.toggle('active',isRobotese);
+      voiceReplyButton.textContent=t(isRobotese?'voiceModeRobotese':'voiceModeHuman');
+      voiceReplyButton.disabled=autonomyBusy||!robot;
+    }
+    const statusEl=$('autonomyStatus');
+    if(!statusEl)return;
+    const parts=[];
+    if(autonomy?.reason&&mode!=='off')parts.push(autonomy.reason);
+    const doa=autonomy?.doa?.last_event;
+    if(doa&&Number.isFinite(doa.azimuth_deg)&&doa.age_s<=3){
+      const sign=doa.azimuth_deg>0?'+':'';
+      parts.push(t('autonomySound',{deg:sign+Math.round(doa.azimuth_deg)}));
+    }
+    const target=autonomy?.vision?.target;
+    if(target&&target.age_s<=2)parts.push(t('autonomyVision',{label:target.label}));
+    statusEl.textContent=parts.join(' · ');
+  }
+  for(const button of autonomyButtons){
+    button.onclick=async()=>{
+      const mode=button.dataset.autonomy;
+      if(autonomyBusy)return;
+      autonomyBusy=true;render();
+      try{
+        autonomy=await api('autonomy',{mode,auto_stand:mode==='roam'});
+      }catch(error){notify(message(error));}
+      finally{autonomyBusy=false;render();}
+    };
+  }
+  if(voiceReplyButton){
+    voiceReplyButton.onclick=async()=>{
+      if(autonomyBusy)return;
+      const next=(autonomy?.voice_reply_mode||'robotese')==='robotese'?'human':'robotese';
+      autonomyBusy=true;render();
+      try{
+        autonomy=await api('autonomy',{voice_reply_mode:next});
+      }catch(error){notify(message(error));}
+      finally{autonomyBusy=false;render();}
+    };
+  }
   async function poll(){
     try{
       if(document.hidden)return;
       const revision=mediaRevision,usbSnapshot=usbRevision,motionSnapshot=window.DuckMotion.revision;
-      const results=await Promise.allSettled([api('status'),api('media/status'),api('gamepad/status')]);
+      const results=await Promise.allSettled([api('status'),api('media/status'),api('gamepad/status'),api('autonomy/status')]);
       robot=results[0].status==='fulfilled'?results[0].value:null;
       if(revision===mediaRevision&&!cameraBusy&&!lightBusy&&!mediaBusy){
         media=results[1].status==='fulfilled'?results[1].value:null;
         window.DuckBinding?.updateCameraAvailability(media?.camera?.available===true&&!document.hidden);
       }
       if(!usbBusy&&usbSnapshot===usbRevision)gamepad=results[2].status==='fulfilled'?results[2].value:null;
+      if(!autonomyBusy&&results[3].status==='fulfilled')autonomy=results[3].value;
       window.DuckMotion.update(robot,gamepad?.control?.enabled===true,motionSnapshot);
       render();
     }finally{setTimeout(poll,1500);}

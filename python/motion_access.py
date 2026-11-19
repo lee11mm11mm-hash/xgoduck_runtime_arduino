@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from controller import ACTION_PREPARE_TIMEOUT_S, BRIDGE_RECOVERY_REASON, ROULADE_S
+from autonomy import AutonomyEngine
 from recovery import Recovery
 from speech_mouth import OUTPUT_HZ, SpeechMouthMotion
 from motion_feedback import (LEG_IDS, HEAD_IDS, MOUTH_ID, SERVO_IDS,
@@ -52,9 +53,14 @@ def command_link_ready(status):
 
 
 class MotionAccess:
-    def __init__(self, controller, clock=time.monotonic, remote_allowed=lambda: False):
+    def __init__(self, controller, clock=time.monotonic, remote_allowed=lambda: False,
+                 *, autonomy=None, tof_reader=None, speak_callback=None):
         self.controller, self.clock = controller, clock
         self.remote_allowed = remote_allowed
+        self.autonomy = autonomy or AutonomyEngine(clock=clock)
+        self.tof_reader = tof_reader
+        self.speak_callback = speak_callback
+        self._speak_busy = False
         self.remote_sequences = {}
         self.remote_forward_stopped = set()
         self.remote_directions = {}
@@ -196,6 +202,7 @@ class MotionAccess:
                         head_feedback_ready={f'head{i+1}': feedback_ready(status, (sid,))
                                              for i, sid in enumerate(HEAD_IDS)},
                         tts_mouth=self.speech_mouth.status(),
+                        autonomy=self.autonomy.status(),
                         **self.movement_state(status, ongoing=self._locomotion_running()))
 
     def _required_ids(self, kind, payload):
@@ -216,8 +223,107 @@ class MotionAccess:
                 ids += (MOUTH_ID,)
         return ids
 
+    def _release_autonomy(self, reason='manual takeover'):
+        was_active = self.autonomy.suspend(reason)
+        if self.controller.input_source == 'autonomy':
+            self._zero_twist()
+            if self.gamepad and self.gamepad.enabled:
+                self.controller.input_source = 'gamepad'
+            else:
+                self.controller.input_source = 'web'
+        return was_active
+
+    def set_autonomy_mode(self, mode, *, reason='', auto_stand=False):
+        with self.lock:
+            if mode == 'off':
+                self._release_autonomy(reason or '已关闭自主模式')
+                return dict(self.autonomy.status(), ok=True)
+            c = self.controller
+            if c.mode in ('calibrate', 'servo_debug'):
+                raise ValueError('Exit calibration / servo setup first.')
+            if self.gamepad and self.gamepad.enabled:
+                raise ValueError('Gamepad owns motion; disconnect gamepad first.')
+            if getattr(c, 'battery_phase', 'normal') != 'normal':
+                raise ValueError('低电压保护中，无法开启自主模式。')
+            if mode == 'roam':
+                tof_frame = self.tof_reader() if callable(self.tof_reader) else None
+                nav = self.autonomy.navigator.analyze(tof_frame)
+                if not nav['available']:
+                    raise ValueError('ToF 测距不可用，无法开启自主漫游；可先使用原地伴随模式。')
+                status = c.status()
+                if c.mode != 'policy' or status.get('enabled') is not True:
+                    if not auto_stand:
+                        raise ValueError('请先让小鸭站起来（Walk 模式），再开启自主漫游。')
+                    self._require_feedback(status, required_ids=LEG_IDS, resume_hold=True)
+                    c.set_mode('policy')
+            self._release_cockpit()
+            result = self.autonomy.set_mode(mode, reason=reason)
+            return dict(result, ok=True)
+
+    def _dispatch_autonomy_speak(self, speak):
+        if not callable(self.speak_callback) or self._speak_busy:
+            return
+        self._speak_busy = True
+        def worker():
+            try:
+                self.speak_callback(speak)
+            except Exception:
+                pass
+            finally:
+                self._speak_busy = False
+        threading.Thread(target=worker, name='autonomy-speak', daemon=True).start()
+
+    def _tick_autonomy_locked(self, status, movement):
+        if self.autonomy.mode == 'off':
+            if self.controller.input_source == 'autonomy':
+                self._release_autonomy('autonomy off')
+            return
+        c = self.controller
+        if (c.mode in ('calibrate', 'servo_debug')
+                or (self.gamepad and self.gamepad.enabled)
+                or getattr(c, 'battery_phase', 'normal') != 'normal'):
+            self._release_autonomy('safety or exclusive mode takeover')
+            return
+        if (c.input_source in ('voice', 'cockpit', 'gamepad')
+                or self._action_running() or self.pending):
+            return
+        tof_frame = self.tof_reader() if callable(self.tof_reader) else None
+        can_walk = (c.mode == 'policy' and movement['movement_ready'])
+        can_head = (
+            c.mode in ('policy', 'hold')
+            and status.get('enabled') is True
+            and not status.get('fault_hold')
+            and (status.get('recovery') or {}).get('phase') == 'walk'
+            and feedback_ready(status, HEAD_IDS)
+            and command_link_ready(status)
+        )
+        decision = self.autonomy.step(
+            tof_frame=tof_frame,
+            can_walk=can_walk,
+            can_head=can_head,
+            roller_mode=bool(getattr(c, 'roller_mode', False)),
+        )
+        if decision.get('downgraded') and c.input_source == 'autonomy':
+            self._zero_twist()
+        if decision['active'] and (can_walk or can_head):
+            c.input_source = 'autonomy'
+            cmd_kwargs = {}
+            if can_walk:
+                cmd_kwargs['twist'] = decision['twist']
+            elif c.input_source == 'autonomy':
+                cmd_kwargs['twist'] = [0.0, 0.0, 0.0]
+            if can_head and decision.get('head') is not None:
+                cmd_kwargs['head'] = decision['head']
+            if cmd_kwargs:
+                c.command(**cmd_kwargs, source='autonomy')
+                c.web_time = time.monotonic()
+        if decision.get('speak'):
+            self._dispatch_autonomy_speak(decision['speak'])
+
     def web_command(self, **body):
         with self.lock:
+            if any(body.get(k) is not None for k in ('twist', 'head', 'mouth')):
+                self._release_autonomy('manual web command')
             result = self.controller.command(**body, source='web')
             if body.get('mouth') is not None and 'ignored' not in result:
                 self.speech_mouth.override(restore=False)
@@ -235,6 +341,7 @@ class MotionAccess:
             raise ValueError('unknown mode')
         with self.lock:
             previous_mode = self.controller.mode
+            self._release_autonomy('manual mode takeover')
             result = self.controller.set_mode(mode)
             self.calibration_pose_deadline = None
             self._release_cockpit()
@@ -286,6 +393,7 @@ class MotionAccess:
     def _manual_action_started(self):
         # The controller has accepted a local button press. Cancel old jobs
         # without stopping the special model the button just started.
+        self._release_autonomy('local action selected')
         if self.controller.input_source == 'voice':
             self.cancelled_at = self.clock()
             if self._action_running():
@@ -297,6 +405,7 @@ class MotionAccess:
 
     def web_roller(self, enabled):
         with self.lock:
+            self._release_autonomy('manual walking-model takeover')
             result = self.controller.set_roller_mode(enabled)
             self._release_cockpit()
             self.speech_mouth.override('manual walking-model takeover')
@@ -353,6 +462,8 @@ class MotionAccess:
                 del self.cockpit_sequences[next(iter(self.cockpit_sequences))]
 
             c = self.controller
+            if kind != 'release':
+                self._release_autonomy('cockpit takeover')
             if kind == 'torque_off':
                 return self.web_mode('off')
             if kind == 'release':
@@ -449,6 +560,7 @@ class MotionAccess:
                 if kind != 'stop' and self.remote_directions.get(controller_id) == 'awaiting_release':
                     raise ValueError('Remote direction retired; release the direction key and press again.')
             if kind == 'stop':
+                self._release_autonomy('stopped by voice')
                 if remote:
                     self.remote_forward_stopped.discard(controller_id)
                     self.remote_directions.pop(controller_id, None)
@@ -460,6 +572,7 @@ class MotionAccess:
                 self._stop_motion('stopped by voice')
                 return {'status': 'completed', 'message': 'Voice motion stopped.'}
             if kind == 'torque_off':
+                self._release_autonomy('torque off')
                 self._retire_remote_directions()
                 self.cancel('torque off')
                 self.controller.set_mode('off')
@@ -469,6 +582,7 @@ class MotionAccess:
             if kind not in ('stand', 'move', 'turn', 'head', 'mouth', 'pick', 'roulade',
                             'sit', 'left_kick', 'right_kick', 'walking_mode', 'default_pose'):
                 raise ValueError('unsupported duck action')
+            self._release_autonomy('voice motion command')
             if getattr(self.controller, 'battery_phase', 'normal') != 'normal':
                 raise ValueError('低电压保护中，请充电后重新使能。 Low battery protection is active.')
             if remote and not self.remote_allowed():
@@ -974,6 +1088,7 @@ class MotionAccess:
                 if self.action and self.action['state'] == 'running':
                     self._finish_action('cancelled', reason='control source changed')
                 self._cancel_pending('control source changed')
+                self._tick_autonomy_locked(status, movement)
                 return
             preparing_sit = (running and self.action.get('awaiting_model') and self.action['kind'] == 'sit'
                              and self.controller.mode == 'hold')
@@ -1067,5 +1182,6 @@ class MotionAccess:
             self.speech_thread.join(timeout=2)
         self.cancel('app stopped')
         with self.lock:
+            self._release_autonomy('app stopped')
             self._release_cockpit()
             self.speech_mouth.reset()

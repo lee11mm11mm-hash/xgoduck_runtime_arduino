@@ -6,7 +6,7 @@ from collections import deque
 import threading
 import time
 import uuid
-from controller import ACTION_PREPARE_TIMEOUT_S, BRIDGE_RECOVERY_REASON, ROULADE_S
+from controller import ACTION_PREPARE_TIMEOUT_S, BAINIAN_S, BRIDGE_RECOVERY_REASON, HEAD_FLICK_S, ROULADE_S
 from autonomy import AutonomyEngine
 from recovery import Recovery
 from speech_mouth import OUTPUT_HZ, SpeechMouthMotion
@@ -19,7 +19,7 @@ REMOTE_TWIST_LIMITS = (.15, .1, 1.)
 COCKPIT_TWIST_LIMITS = (.15, .3, 1.)
 COCKPIT_LEASE_S = .4
 CALIBRATION_POSE_LEASE_S = 2.
-COCKPIT_ACTIONS = ('stand', 'sit', 'pick', 'roulade', 'left_kick', 'right_kick')
+COCKPIT_ACTIONS = ('stand', 'sit', 'pick', 'roulade', 'left_kick', 'right_kick', 'bainian', 'head_flick')
 COCKPIT_POSES = {
     'head_left': ('head', .3),
     'head_right': ('head', -.3),
@@ -27,8 +27,8 @@ COCKPIT_POSES = {
     'mouth_open': ('mouth', 20.),
     'mouth_close': ('mouth', 0.),
 }
-WALK_ACTIONS = ('move', 'turn', 'pick', 'roulade', 'left_kick', 'right_kick')
-TIMED_MODEL_ACTIONS = ('pick', 'roulade', 'left_kick', 'right_kick')
+WALK_ACTIONS = ('move', 'turn', 'pick', 'roulade', 'left_kick', 'right_kick', 'bainian', 'head_flick')
+TIMED_MODEL_ACTIONS = ('pick', 'roulade', 'left_kick', 'right_kick', 'bainian', 'head_flick')
 STAND_TIMEOUT_S = 5.
 VOICE_ACTION_SECONDS = 10.
 MAX_QUEUED_ACTIONS = 4
@@ -146,7 +146,8 @@ class MotionAccess:
         elif (status.get('pick') or {}).get('active') or (status.get('roulade') or {}).get('active'):
             reason = '鸭子正在执行抓取或翻滚，请等待动作结束。'
         elif ((sitstand.get('active') and not seated_head)
-              or any((status.get(name) or {}).get('active') for name in ('left_kick', 'right_kick'))):
+              or any((status.get(name) or {}).get('active')
+                     for name in ('left_kick', 'right_kick', 'bainian', 'head_flick'))):
             reason = '鸭子正在执行坐站或踢腿，请等待动作结束。'
         else:
             reason = ''
@@ -191,7 +192,9 @@ class MotionAccess:
                           roulade=self._required_ids('roulade', {'mouth': 0.}), mouth=(MOUTH_ID,),
                           sit=self._required_ids('sit', {}),
                           left_kick=self._required_ids('left_kick', {}),
-                          right_kick=self._required_ids('right_kick', {}))
+                          right_kick=self._required_ids('right_kick', {}),
+                          bainian=self._required_ids('bainian', {}),
+                          head_flick=self._required_ids('head_flick', {}))
             # Older status consumers still expect the voice permission field.
             return dict(owner=self.controller.input_source, voice_motion_enabled=True,
                         remote_motion_enabled=bool(self.remote_allowed()),
@@ -214,7 +217,7 @@ class MotionAccess:
             return (MOUTH_ID,) if payload['mouth'] != self.controller.mouth else ()
         if kind == 'pick':
             return SERVO_IDS
-        if kind in ('roulade', 'sit', 'left_kick', 'right_kick'):
+        if kind in ('roulade', 'sit', 'left_kick', 'right_kick', 'bainian', 'head_flick'):
             return LEG_IDS + HEAD_IDS + ((MOUTH_ID,) if self.controller.mouth else ())
         ids = LEG_IDS
         if kind == 'stand':
@@ -304,7 +307,7 @@ class MotionAccess:
             dur = float(params.get('seconds', 2.0))
             res = self.start_action(kind='turn', twist=[0.0, 0.0, wz], duration=dur, session=session)
             return dict(res, command=cmd, emotion='chirp')
-        if cmd in ('left_kick', 'right_kick', 'pick', 'roulade'):
+        if cmd in ('left_kick', 'right_kick', 'pick', 'roulade', 'bainian', 'head_flick'):
             res = self.start_action(kind=cmd, session=session)
             return dict(res, command=cmd, emotion='wheee')
         if cmd == 'shake_head':
@@ -652,7 +655,8 @@ class MotionAccess:
             if kind == 'shake_head':
                 return self.shake_head(session=session, emotion=values.get('emotion'))
             if kind not in ('stand', 'move', 'turn', 'head', 'mouth', 'pick', 'roulade',
-                            'sit', 'left_kick', 'right_kick', 'walking_mode', 'default_pose'):
+                            'sit', 'left_kick', 'right_kick', 'bainian', 'head_flick',
+                            'walking_mode', 'default_pose'):
                 raise ValueError('unsupported duck action')
             self._release_autonomy('voice motion command')
             if getattr(self.controller, 'battery_phase', 'normal') != 'normal':
@@ -729,6 +733,12 @@ class MotionAccess:
             elif kind in ('left_kick', 'right_kick'):
                 duration = .4
                 payload.update(head=[0.] * 4, mouth=0.)
+            elif kind == 'bainian':
+                duration = BAINIAN_S
+                payload.update(head=[0.] * 4, mouth=0.)
+            elif kind == 'head_flick':
+                duration = HEAD_FLICK_S
+                payload.update(head=[0.] * 4, mouth=0.)
             forward_latched = remote and controller_id in self.remote_forward_stopped and payload['twist'][0] > 0
             if remote and not forward_latched:
                 self.remote_forward_stopped.discard(controller_id)
@@ -750,7 +760,7 @@ class MotionAccess:
             if remote and (busy or self.cockpit_driver and self.clock() < self.cockpit_deadline
                            or c.input_source == 'gamepad' and any(c.twist)
                            or c.mode == 'policy' and (c.action_preparation or c.sitstand_phase == 'stand' or c.pick_active
-                                                     or c.roulade_until or c.kick_until)):
+                                                     or c.roulade_until or c._trick_busy_locked())):
                 return dict(status='paused', reason='当前动作占用腿部，暂缓方向控制。')
             manual_driving = (c.input_source != 'voice' or self._action_running()
                               and self.action.get('remote_controller'))
@@ -944,6 +954,8 @@ class MotionAccess:
             c._stop_pick_locked()
             c._stop_roulade_locked()
             c._stop_kick_locked()
+            c._stop_bainian_locked()
+            c._stop_head_flick_locked()
             # Preserve the seated model's history through sit -> stand.
             if c.sitstand_phase == 'sit':
                 action = c.set_sitstand('stand')
@@ -962,6 +974,10 @@ class MotionAccess:
             action = c.start_roulade()
         elif kind in ('left_kick', 'right_kick'):
             action = c.start_kick('left' if kind == 'left_kick' else 'right')
+        elif kind == 'bainian':
+            action = c.start_bainian()
+        elif kind == 'head_flick':
+            action = c.start_head_flick()
         return dict(reply, preparing=True) if (action or {}).get('preparing') else reply
 
     def _blocked_forward(self, job, blocked):
@@ -1085,6 +1101,8 @@ class MotionAccess:
                 c._stop_pick_locked()
                 self._stop_roulade()
                 c._stop_kick_locked()
+                c._stop_bainian_locked()
+                c._stop_head_flick_locked()
                 try:
                     if c.mode not in ('calibrate', 'servo_debug'):
                         c.command(twist=[0, 0, 0], mouth=0, source=c.input_source)
@@ -1098,7 +1116,8 @@ class MotionAccess:
         if self.voice_session is None or self.clock() - self.voice_seen > .8:
             self.speech_mouth.override('voice unavailable')
         elif (self.action and self.action['state'] == 'running'
-              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'sit', 'left_kick', 'right_kick')):
+              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'sit', 'left_kick', 'right_kick',
+                                          'bainian', 'head_flick')):
             self.speech_mouth.override('explicit action owns mouth')
         else:
             self.speech_mouth.tick(status)
@@ -1186,7 +1205,8 @@ class MotionAccess:
                   and not movement['movement_ready']):
                 self._retire_remote_directions()
                 self.cancel(movement['movement_block_reason'])
-            elif (running and self.action['kind'] in ('pick', 'sit', 'left_kick', 'right_kick')
+            elif (running and self.action['kind'] in ('pick', 'sit', 'left_kick', 'right_kick',
+                                                      'bainian', 'head_flick')
                   and (status.get('recovery') or {}).get('phase') != 'walk'):
                 self._retire_remote_directions()
                 self.cancel('动作中断，鸭子正在恢复姿态。')
@@ -1202,6 +1222,10 @@ class MotionAccess:
                     self._stop_roulade()
                 if self.action['kind'] in ('left_kick', 'right_kick'):
                     self.controller._stop_kick_locked()
+                if self.action['kind'] == 'bainian':
+                    self.controller._stop_bainian_locked()
+                if self.action['kind'] == 'head_flick':
+                    self.controller._stop_head_flick_locked()
                 self.controller.command(twist=[0, 0, 0], mouth=0, source='voice')
                 if self.action['kind'] == 'stand':
                     self._finish_action('failed', reason='Standing not confirmed. ' + movement['movement_block_reason'])

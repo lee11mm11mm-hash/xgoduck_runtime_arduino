@@ -9,7 +9,8 @@
   };
   const actions = {
     walk: 'gamepadWalk', hold: 'modeHold', off: 'torqueOff', pick: 'actionPick', roulade: 'actionRoll',
-    sit: 'actionSit', roller: 'gamepadRoller', left_kick: 'actionKickLeft', right_kick: 'actionKickRight', ...sounds
+    sit: 'actionSit', roller: 'gamepadRoller', left_kick: 'actionKickLeft', right_kick: 'actionKickRight',
+    bainian: 'actionBainian', head_flick: 'actionHeadFlick', ...sounds
   };
   const buttonLabels = {
     south: ['A / bottom', 'A / 下方键'], east: ['B / right', 'B / 右侧键'],

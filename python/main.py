@@ -179,6 +179,14 @@ def left_kick(_body: dict = None):
     try: return access.web_action('kick', 'left')
     except ValueError as exc: raise HTTPException(400, str(exc))
 
+def bainian(_body: dict = None):
+    try: return access.web_action('bainian')
+    except ValueError as exc: raise HTTPException(400, str(exc))
+
+def head_flick(_body: dict = None):
+    try: return access.web_action('head_flick')
+    except ValueError as exc: raise HTTPException(400, str(exc))
+
 def cal_enter(_body: dict = None):
     try: return access.web_mode('calibrate')
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -320,6 +328,8 @@ ui.expose_api('GET', '/api/roulade-timing', controller.roulade_timing)
 ui.expose_api('POST', '/api/sitstand', sitstand)
 ui.expose_api('POST', '/api/right_kick', right_kick)
 ui.expose_api('POST', '/api/left_kick', left_kick)
+ui.expose_api('POST', '/api/bainian', bainian)
+ui.expose_api('POST', '/api/head_flick', head_flick)
 ui.expose_api('POST', '/api/cal/enter', cal_enter)
 ui.expose_api('POST', '/api/cal/exit', cal_exit)
 ui.expose_api('POST', '/api/cal/heartbeat', cal_heartbeat)

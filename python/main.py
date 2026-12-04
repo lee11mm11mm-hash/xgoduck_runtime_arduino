@@ -73,6 +73,8 @@ def voice_dispatch(method, path, body):
         )
     if method == 'GET' and path == '/autonomy/status':
         return access.autonomy.status()
+    if method == 'POST' and path == '/offline-command':
+        return access.execute_offline_command(body)
     raise ValueError('Unknown motion IPC route')
 motion_port = int(os.environ.get('DUCK_MOTION_PORT', 9531))
 voice_port = int(os.environ.get('DUCK_VOICE_PORT', 9530))
@@ -242,8 +244,26 @@ def app_version():
     return {'version': version or None}
 
 
+_AUTONOMY_FEATURE_KEYS = (
+    'vision_tracking_enabled',
+    'gesture_control_enabled',
+    'offline_commands_enabled',
+    'ambient_sound_enabled',
+)
+
+
 def autonomy_status():
-    return dict(access.autonomy.status(), voice_reply_mode=voice_config.get()['voice_reply_mode'])
+    cfg = voice_config.get()
+    out = dict(
+        access.autonomy.status(),
+        voice_reply_mode=cfg['voice_reply_mode'],
+        ai_chat_enabled=bool(cfg.get('enabled', True)),
+    )
+    for key in _AUTONOMY_FEATURE_KEYS:
+        default_val = False if key == 'offline_commands_enabled' else True
+        out[key] = bool(cfg.get(key, default_val))
+    return out
+
 
 def autonomy_update(request: Request, body: dict):
     origin = request.headers.get('origin')
@@ -260,6 +280,14 @@ def autonomy_update(request: Request, body: dict):
             except OSError:
                 voice_config.update({'voice_reply_mode': mode_val})
             access.autonomy.update_perception({'voice_reply_mode': mode_val})
+        feature_updates = {k: bool(body[k]) for k in _AUTONOMY_FEATURE_KEYS if k in body}
+        if 'ai_chat_enabled' in body:
+            feature_updates['enabled'] = bool(body['ai_chat_enabled'])
+        if feature_updates:
+            try:
+                voice.call('/config', feature_updates)
+            except OSError:
+                voice_config.update(feature_updates)
         if 'mode' in body:
             access.set_autonomy_mode(
                 body['mode'],

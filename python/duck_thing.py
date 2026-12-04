@@ -62,6 +62,9 @@ class DuckThing(Thing):
                          p('head3', '左右转头 yaw，±0.5 rad', required=False),
                          p('head4', '头部侧倾 roll，±0.5 rad', required=False)],
                         lambda a: self.action(kind='head', head=[a['head'+str(i)].get_value() for i in range(1, 5)], duration=1))
+        self.add_method('ShakeHead', '连贯左右摇头拒绝（站立或坐姿可用）；可选配合发出嫌弃/恶心等情绪鸭叫',
+                        [p('emotion', '可选情绪，如 disgust/confused', ValueType.STRING, required=False)],
+                        lambda a: self.shake_head(a['emotion'].get_value()))
         self.add_method('SetMouth', '设置嘴部开合角度', [p('degrees', '0–30 度')],
                         lambda a: self.action(kind='mouth', mouth=a['degrees'].get_value(), duration=1))
         self.add_method('Pick', '抓取约4秒；若处于坐姿，板端会先起立再抓取', [], lambda _: self.action(kind='pick'))
@@ -150,6 +153,12 @@ class DuckThing(Thing):
         return {'status': 'success', 'execution': result,
                 'message': 'Queued; not started yet. Use GetStatus for completion.' if result.get('status') == 'queued' else
                            'Request accepted. Use GetStatus to check completion; physical success is not evaluated.'}
+
+    def shake_head(self, emotion=None):
+        body = {'kind': 'shake_head'}
+        if emotion:
+            body['emotion'] = emotion
+        return self.action(**body)
 
     def forward(self, seconds=None, pace=None):
         pace = 'normal' if pace is None else pace

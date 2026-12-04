@@ -41,6 +41,7 @@ class AutonomyEngine:
         # Latest perception pushed from voice_process
         self.perception = dict(
             doa=None,
+            ambient=None,
             vision=None,
             chat_state='idle',
             voice_reply_mode='robotese',
@@ -48,9 +49,15 @@ class AutonomyEngine:
         )
         self._last_doa_seq = 0
         self._last_doa_handled_at = float('-inf')
+        self._last_ambient_seq = 0
+        self._last_ambient_handled_at = float('-inf')
+        self._last_gesture_seq = 0
+        self._last_gesture_handled_at = float('-inf')
         self._last_greet_at = float('-inf')
         self._last_avoid_sound_at = float('-inf')
         self._last_idle_chirp_at = float('-inf')
+        self._idle_chirp_seq = 0
+        self._avoid_sound_seq = 0
         self._last_speak_at = float('-inf')
 
         # Roaming internal timers & head tracking state
@@ -64,6 +71,9 @@ class AutonomyEngine:
         self._sound_until = 0.0
         self._sound_turn_until = 0.0
         self._sound_turn_wz = 0.0
+        self._dance_until = 0.0
+        self._dance_tempo_hz = 1.8
+        self._dance_label = ''
 
     def set_mode(self, mode, *, reason=''):
         if not isinstance(mode, str) or mode not in AUTONOMY_MODES:
@@ -85,6 +95,8 @@ class AutonomyEngine:
             self._stuck_cycles = 0
             self._sound_until = 0.0
             self._sound_turn_until = 0.0
+            self._dance_until = 0.0
+            self._dance_label = ''
             self.navigator.reset()
             return dict(self._status_locked(), changed=changed)
 
@@ -102,8 +114,14 @@ class AutonomyEngine:
         with self.lock:
             if 'doa' in payload:
                 self.perception['doa'] = payload['doa']
+            if 'ambient' in payload:
+                self.perception['ambient'] = payload['ambient']
             if 'vision' in payload:
                 self.perception['vision'] = payload['vision']
+            if 'offline_commands' in payload:
+                self.perception['offline_commands'] = payload['offline_commands']
+            if 'cloud_connected' in payload:
+                self.perception['cloud_connected'] = bool(payload['cloud_connected'])
             if 'chat_state' in payload and isinstance(payload['chat_state'], str):
                 self.perception['chat_state'] = payload['chat_state']
             if 'voice_reply_mode' in payload and payload['voice_reply_mode'] in ('robotese', 'human'):
@@ -127,6 +145,36 @@ class AutonomyEngine:
         if age is None or age > 1.8:
             return None
         if (ev.get('confidence') or 0.0) < 0.40:
+            return None
+        return ev
+
+    def _fresh_gesture(self, now):
+        vision = self.perception.get('vision')
+        if not isinstance(vision, dict):
+            return None
+        g = vision.get('gesture')
+        if not isinstance(g, dict) or not g.get('confirmed'):
+            return None
+        seq = g.get('seq', 0)
+        age = g.get('age_s')
+        if age is None:
+            age = max(0.0, now - self.perception['updated_at'])
+        if not isinstance(seq, int) or seq <= self._last_gesture_seq or age > 1.2:
+            return None
+        return g
+
+    def _fresh_ambient(self, now):
+        amb = self.perception.get('ambient')
+        if not isinstance(amb, dict):
+            return None
+        ev = amb.get('last_event') if 'last_event' in amb else amb
+        if not isinstance(ev, dict) or not ev.get('react_mood'):
+            return None
+        seq = ev.get('seq', 0)
+        age = ev.get('age_s')
+        if age is None:
+            age = max(0.0, now - self.perception['updated_at'])
+        if not isinstance(seq, int) or seq <= self._last_ambient_seq or age > 2.0:
             return None
         return ev
 
@@ -166,6 +214,28 @@ class AutonomyEngine:
         self._last_speak_at = now
         return dict(emotion=emotion, text=text)
 
+    def _dance_head(self, now, alpha=0.42):
+        omega = 2.0 * math.pi * self._dance_tempo_hz
+        t = now - self.started_at
+        pitch = -0.04 + 0.07 * abs(math.sin(omega * t))
+        yaw = 0.22 * math.sin(0.5 * omega * t)
+        roll = 0.17 * math.sin(omega * t)
+        return self._smooth_head([0.0, pitch, yaw, roll], alpha=alpha)
+
+    def _handle_ambient_locked(self, ambient_ev, now, speak):
+        if ambient_ev is None or now - self._last_ambient_handled_at < 4.5:
+            return speak, ''
+        self._last_ambient_seq = ambient_ev['seq']
+        self._last_ambient_handled_at = now
+        if speak is None:
+            speak = self._maybe_speak(ambient_ev['react_mood'], now, cooldown_s=3.5)
+        label = ambient_ev.get('label_cn') or ambient_ev.get('label_en') or '音乐'
+        if ambient_ev.get('musical'):
+            self._dance_until = now + 4.5
+            self._dance_tempo_hz = max(1.0, min(2.8, float(ambient_ev.get('tempo_hz') or 1.8)))
+            self._dance_label = label
+        return speak, label
+
     def step(self, *, tof_frame=None, can_walk=False, can_head=False, roller_mode=False):
         """Advance autonomy by one tick (~20 Hz) and return the desired bounded command."""
         now = self.clock()
@@ -173,18 +243,43 @@ class AutonomyEngine:
             if self.mode == 'off':
                 return dict(active=False, twist=[0.0, 0.0, 0.0], head=None, speak=None, mode='off', state='idle')
 
-            chat_busy = self.perception.get('chat_state') in ('listening', 'speaking')
-            if chat_busy:
-                self._set_state_locked('paused_for_chat', now, '语音对话中，暂停自主漫步')
+            chat_state = self.perception.get('chat_state')
+            if chat_state == 'speaking':
+                self._set_state_locked('paused_for_chat', now, '语音回复中，暂停自主漫步')
                 return dict(active=True, twist=[0.0, 0.0, 0.0], head=None, speak=None,
                             mode=self.mode, state=self.state, walking=False)
+            chat_listening = (chat_state == 'listening')
 
             target = self._fresh_vision_target(now)
             doa_ev = self._fresh_doa(now)
+            ambient_ev = self._fresh_ambient(now)
+            gesture_ev = self._fresh_gesture(now)
             speak = None
             twist = [0.0, 0.0, 0.0]
             head_cmd = None
             turn_wz = ROAM_ROLLER_TURN_WZ if roller_mode else ROAM_TURN_WZ
+
+            if gesture_ev is not None and now - self._last_gesture_handled_at >= 3.0:
+                self._last_gesture_seq = gesture_ev['seq']
+                self._last_gesture_handled_at = now
+                g_name = gesture_ev.get('name')
+                if g_name == 'peace':
+                    speak = self._maybe_speak('wheee', now, cooldown_s=2.5)
+                    self._set_state_locked('gesture_react', now, '识别到手势：剪刀手 (开心)')
+                    return dict(active=True, twist=[0.0, 0.0, 0.0], head=None, speak=speak,
+                                mode=self.mode, state=self.state, walking=False)
+                elif g_name == 'thumbs_up':
+                    speak = self._maybe_speak('greet', now, cooldown_s=2.5)
+                    self._set_state_locked('gesture_react', now, '识别到手势：点赞 (打招呼)')
+                    return dict(active=True, twist=[0.0, 0.0, 0.0], head=None, speak=speak,
+                                mode=self.mode, state=self.state, walking=False)
+                elif g_name == 'finger_heart':
+                    speak = self._maybe_speak('wheee', now, cooldown_s=2.5)
+                    self._set_state_locked('gesture_react', now, '识别到手势：比心 (喜欢)')
+                    head_cmd = self._smooth_head([0.0, -0.08, 0.0, 0.14], alpha=0.4)
+                    return dict(active=True, twist=[0.0, 0.0, 0.0],
+                                head=head_cmd if (can_head and not roller_mode) else None,
+                                speak=speak, mode=self.mode, state=self.state, walking=False)
 
             # === Mode 1: COMPANION (strictly stationary, safe on tabletop) ===
             if self.mode == 'companion':
@@ -210,21 +305,34 @@ class AutonomyEngine:
                     self._set_state_locked('orient_sound', now,
                                            f'听到{doa_ev.get("direction", "声音")}方向声源 ({self._sound_target_deg:+.0f}°)')
                     speak = self._maybe_speak('inquire', now, cooldown_s=4.0)
-                if self.state == 'orient_sound' and now < self._sound_until and target is None:
+                speak, ambient_label = self._handle_ambient_locked(ambient_ev, now, speak)
+                if now < self._dance_until and target is None and self.state != 'orient_sound':
+                    self._set_state_locked('music_dance', now, f'随音乐律动：{self._dance_label or "音乐"}')
+                    head_cmd = self._dance_head(now)
+                    if speak is None:
+                        speak = self._maybe_speak('giggle' if (self._idle_chirp_seq % 2 == 0) else 'happy', now, cooldown_s=3.2)
+                        if speak is not None:
+                            self._idle_chirp_seq += 1
+                elif self.state == 'orient_sound' and now < self._sound_until and target is None:
                     target_yaw = math.radians(self._sound_target_deg) * 0.65
                     head_cmd = self._smooth_head([0.0, -0.05, target_yaw, 0.08 if target_yaw >= 0 else -0.08], alpha=0.40)
                 elif target is None:
                     self._set_state_locked('idle_look', now, '原地伴随：倾听与观察中')
                     phase = (now - self.started_at) * 0.55
                     head_cmd = self._smooth_head([0.0, 0.04 * math.sin(phase * 0.7), 0.22 * math.sin(phase), 0.06 * math.cos(phase * 0.5)], alpha=0.18)
-                    if now - self._last_idle_chirp_at >= 30.0:
-                        self._last_idle_chirp_at = now
-                        speak = self._maybe_speak('coo', now, cooldown_s=8.0)
+                if ambient_label and now >= self._dance_until:
+                    self._set_state_locked(self.state, now, f'听到环境声：{ambient_label}')
+                if speak is None and target is None and self.state == 'idle_look' and now - self._last_idle_chirp_at >= 20.0:
+                    self._last_idle_chirp_at = now
+                    idle_pool = ('curious', 'relaxed', 'thinking', 'sleepy')
+                    emo = 'sleepy' if (now - self.state_since >= 90.0) else idle_pool[self._idle_chirp_seq % len(idle_pool)]
+                    self._idle_chirp_seq += 1
+                    speak = self._maybe_speak(emo, now, cooldown_s=6.0)
                 return dict(
                     active=True,
                     twist=[0.0, 0.0, 0.0],
                     head=head_cmd if (can_head and not roller_mode) else None,
-                    speak=speak,
+                    speak=None if chat_listening else speak,
                     mode=self.mode,
                     state=self.state,
                     walking=False,
@@ -254,14 +362,16 @@ class AutonomyEngine:
                 self._set_state_locked('avoid', now, clearance['reason'])
                 if now - self._last_avoid_sound_at >= 6.0:
                     self._last_avoid_sound_at = now
-                    speak = self._maybe_speak('alarm' if clearance['edge_hazard'] else 'peck', now, cooldown_s=3.0)
+                    avoid_emo = 'alarm' if clearance['edge_hazard'] else ('peck' if self._avoid_sound_seq % 2 == 0 else 'whimper')
+                    self._avoid_sound_seq += 1
+                    speak = self._maybe_speak(avoid_emo, now, cooldown_s=3.0)
                 # Stuck watchdog: after 8s continuous avoidance, pause & flip or downgrade
                 if now - self._avoid_started > 8.0:
                     self._stuck_cycles += 1
                     self._avoid_started = None
                     if self._stuck_cycles >= 3:
                         self.set_mode('companion', reason='连续避障受阻，已自动切换为原地伴随模式')
-                        speak = self._maybe_speak('inquire', now, cooldown_s=2.0)
+                        speak = self._maybe_speak('confused', now, cooldown_s=2.0)
                         return dict(active=True, twist=[0.0, 0.0, 0.0], head=None, speak=speak,
                                     mode=self.mode, state=self.state, downgraded=True, walking=False)
                     self._idle_until = now + 2.0
@@ -327,6 +437,18 @@ class AutonomyEngine:
                             head=head_cmd if (can_head and not roller_mode) else None,
                             speak=speak, mode=self.mode, state=self.state, walking=any(twist))
 
+            # Priority 3.5: Musical ambient sound wiggle (head + gentle in-place yaw twist)
+            speak, _ = self._handle_ambient_locked(ambient_ev, now, speak)
+            if now < self._dance_until:
+                self._set_state_locked('music_dance', now, f'随音乐扭动：{self._dance_label or "音乐"}')
+                omega = 2.0 * math.pi * self._dance_tempo_hz
+                wiggle_wz = min(0.32, turn_wz * 0.5) * math.sin(omega * (now - self.started_at))
+                twist = [0.0, 0.0, round(wiggle_wz, 4)]
+                head_cmd = self._dance_head(now)
+                return dict(active=True, twist=twist,
+                            head=head_cmd if (can_head and not roller_mode) else None,
+                            speak=speak, mode=self.mode, state=self.state, walking=True)
+
             # Priority 4: Alternating Wander + brief IdleLook pause (reduces footstep noise for DOA/vision)
             if self.state == 'idle_look' and now < self._idle_until:
                 phase = (now - self.state_since) * 1.4
@@ -342,9 +464,12 @@ class AutonomyEngine:
             if now >= self._wander_until:
                 self._set_state_locked('idle_look', now, '驻足倾听与张望')
                 self._idle_until = now + 2.2
-                if now - self._last_idle_chirp_at >= 24.0:
+                if now - self._last_idle_chirp_at >= 18.0:
                     self._last_idle_chirp_at = now
-                    speak = self._maybe_speak('chirp', now, cooldown_s=6.0)
+                    roam_pool = ('curious', 'mumble', 'thinking', 'happy')
+                    emo = roam_pool[self._idle_chirp_seq % len(roam_pool)]
+                    self._idle_chirp_seq += 1
+                    speak = self._maybe_speak(emo, now, cooldown_s=5.0)
                 return dict(active=True, twist=[0.0, 0.0, 0.0],
                             head=self._smooth_head([0.0, 0.0, 0.0, 0.0]) if (can_head and not roller_mode) else None,
                             speak=speak, mode=self.mode, state=self.state, walking=False)
@@ -363,7 +488,10 @@ class AutonomyEngine:
             reason=self.reason,
             tof=self.navigator.status(),
             doa=self.perception.get('doa'),
+            ambient=self.perception.get('ambient'),
             vision=self.perception.get('vision'),
+            offline_commands=self.perception.get('offline_commands'),
+            cloud_connected=bool(self.perception.get('cloud_connected', False)),
             chat_state=self.perception.get('chat_state'),
             voice_reply_mode=self.perception.get('voice_reply_mode'),
         )

@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from app_paths import DATA, ROOT
+from gesture_recognizer import GestureTracker
 
 TARGET_PRIORITY = {
     'face': 100,
@@ -308,7 +309,12 @@ class LocalVisionTracker:
         self.detectors = []
         self.backend = 'heuristic_fallback'
         self.fallback = HeuristicSaliencyDetector()
+        self.gesture_tracker = GestureTracker(search_dirs=search_dirs, clock=clock)
+        self.vision_enabled = True
+        self.gesture_enabled = True
         self._load_detectors(search_dirs)
+        if self.gesture_tracker.available():
+            self.backend += '+' + self.gesture_tracker.backend
 
         self.detections = []
         self.primary_target = None
@@ -338,13 +344,21 @@ class LocalVisionTracker:
                 self.last_error = f'yolo load failed: {exc}'
         self.backend = '+'.join(names) if names else 'heuristic_fallback'
 
-    def set_active(self, active, *, camera_moving=None, chat_idle=None):
+    def set_active(self, active, *, camera_moving=None, chat_idle=None,
+                   vision_enabled=None, gesture_enabled=None):
         with self.lock:
             self.active = bool(active)
             if camera_moving is not None:
                 self.camera_moving = bool(camera_moving)
             if chat_idle is not None:
                 self.chat_idle = bool(chat_idle)
+            if vision_enabled is not None:
+                self.vision_enabled = bool(vision_enabled)
+                if not self.vision_enabled:
+                    self.primary_target = None
+                    self.detections = []
+            if gesture_enabled is not None:
+                self.gesture_enabled = bool(gesture_enabled)
             if not self.active:
                 self.fallback.reset_motion()
 
@@ -353,18 +367,22 @@ class LocalVisionTracker:
         now = self.clock()
         with self.lock:
             moving = self.camera_moving
+            vision_on = self.vision_enabled
+            gesture_on = self.gesture_enabled
         found = []
-        for detector in self.detectors:
-            try:
-                found.extend(detector.detect(image))
-            except Exception as exc:
-                with self.lock:
-                    self.last_error = str(exc)[:160]
-        if not found:
-            found.extend(self.fallback.detect(image, camera_moving=moving))
+        if vision_on:
+            for detector in self.detectors:
+                try:
+                    found.extend(detector.detect(image))
+                except Exception as exc:
+                    with self.lock:
+                        self.last_error = str(exc)[:160]
+            if not found:
+                found.extend(self.fallback.detect(image, camera_moving=moving))
 
-        found.sort(key=lambda d: (TARGET_PRIORITY.get(d['label'], 10), d['score'], d['area']), reverse=True)
+            found.sort(key=lambda d: (TARGET_PRIORITY.get(d['label'], 10), d['score'], d['area']), reverse=True)
         best = found[0] if found else None
+        gesture = self.gesture_tracker.update(image) if (gesture_on and self.gesture_tracker.available()) else None
 
         trigger_vlm = False
         with self.lock:
@@ -483,6 +501,7 @@ class LocalVisionTracker:
                 backend=self.backend,
                 frames_processed=self.frames_processed,
                 target=target,
+                gesture=self.gesture_tracker.status() if (self.gesture_enabled and self.gesture_tracker.available()) else None,
                 detections=list(self.detections),
                 vlm_busy=self.vlm_busy,
                 last_vlm_insight=insight,

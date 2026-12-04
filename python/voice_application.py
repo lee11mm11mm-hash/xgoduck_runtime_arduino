@@ -15,8 +15,8 @@ def application_type(base, runtime):
         def __init__(self, config):
             super().__init__(config)
             self.aec_enabled = bool(config.get('enable_aec', False))
-            self.duck_sounds = DuckSoundPlayer(self, getattr(runtime, 'config', None))
-            self.robot_speech = RobotSpeechPlayer(self, getattr(runtime, 'config', None))
+            self.duck_sounds = DuckSoundPlayer(self, getattr(runtime, 'config', None), mouth=getattr(runtime, 'mouth', None))
+            self.robot_speech = RobotSpeechPlayer(self, getattr(runtime, 'config', None), mouth=getattr(runtime, 'mouth', None))
 
         def _get_volume(self):
             return runtime.config.get()['volume']
@@ -25,7 +25,14 @@ def application_type(base, runtime):
             return self.config.get('wake_phrase') or ('Hi Luka' if self._lang() == 'en' else '小鸭小鸭')
 
         def _play_wake_sound(self):
-            self.audio.play_wav(str(WAKE_CUE))
+            mouth = getattr(runtime, 'mouth', None)
+            session = getattr(self, '_duck_session', None)
+            if mouth is not None and session is not None and self.config.get('tts_mouth_enabled', True):
+                mouth.begin(session)
+            try:
+                self.audio.play_wav(str(WAKE_CUE), mouthless=False)
+            except TypeError:
+                self.audio.play_wav(str(WAKE_CUE))
 
         def _handle_tts(self, data):
             if (data.get('state') == 'stop'
@@ -52,8 +59,9 @@ def application_type(base, runtime):
                 return None
             result = super()._handle_tts(data)
             mouth = getattr(runtime, 'mouth', None)
-            if (mouth is not None and state == 'start' and self.state == 'speaking'
-                    and not getattr(self, 'aborted', False) and self.config.get('tts_mouth_enabled', True)):
+            if (mouth is not None and state in ('start', 'sentence_start') and self.state == 'speaking'
+                    and not getattr(self, 'aborted', False) and self.config.get('tts_mouth_enabled', True)
+                    and (state == 'start' or getattr(mouth, 'context', None) is None)):
                 mouth.begin(self._duck_session)
             if robotese:
                 if state == 'start' and not getattr(self, 'aborted', False):

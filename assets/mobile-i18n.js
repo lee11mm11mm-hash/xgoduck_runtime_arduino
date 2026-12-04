@@ -67,7 +67,9 @@
       tofRpcMissing:'The current firmware has no ToF read interface.',tofReadFailed:'Unable to read ToF. Camera and audio remain available.',tofSensorError:'Sensor offline or read failed. Check its connection.',tofNotConnected:'No ToF detected. Check the Qwiic connection.',tofStaleHint:'No fresh frame. Previous distances have been hidden.',tofNoTarget:'No valid target. Try an object in front of the sensor.',tofConnectionLost:'Connection lost. Waiting to reconnect…',tofWaiting:'Waiting for a real sensor frame…',
       autonomyTitle:'Autonomy & Duck-speak',autonomyOff:'Auto: Off',autonomyCompanion:'Companion',autonomyRoam:'Roam',
       voiceModeRobotese:'Duck-speak',voiceModeHuman:'Human voice',
-      autonomySound:'Sound {deg}°',autonomyVision:'Seen: {label}'
+      autonomySound:'Sound {deg}°',autonomyVision:'Seen: {label}',autonomyAmbient:'Audio: {label}',autonomyOfflineCmd:'Local cmd: {cmd}',
+      voiceActiveAiLocal:'Voice: AI + Local',voiceActiveAiOnly:'Voice: AI Chat',voiceActiveLocalOnly:'Voice: Local Cmds',voiceActiveAiWait:'Voice: AI Connecting',voiceActiveOff:'Voice: Off',
+      modelSwitchesTitle:'On-device model switches',modelAiChat:'AI Voice',modelVision:'Vision Track',modelGesture:'Gestures',modelOfflineCmd:'Offline Cmds',modelAmbient:'Ambient Audio',switchOn:'On',switchOff:'Off'
     },
     zh: {
       ...window.DuckPageStrings?.zh,
@@ -136,7 +138,9 @@
       tofRpcMissing:'当前固件未注册 ToF 读取接口。',tofReadFailed:'暂时无法读取 ToF，摄像头和音频可继续使用。',tofSensorError:'传感器离线或读取失败，请检查连接。',tofNotConnected:'未检测到 ToF，请检查 Qwiic 连接。',tofStaleHint:'未收到新帧，已隐藏旧的距离。',tofNoTarget:'无有效测距目标，请将物体放到传感器前方。',tofConnectionLost:'连接已中断，正在等待重连…',tofWaiting:'正在等待传感器的真实数据…',
       autonomyTitle:'自主模式与机器人语',autonomyOff:'自主：关',autonomyCompanion:'原地伴随',autonomyRoam:'自主漫游',
       voiceModeRobotese:'机器人鸭语',voiceModeHuman:'人声回复',
-      autonomySound:'声源 {deg}°',autonomyVision:'识别: {label}'
+      autonomySound:'声源 {deg}°',autonomyVision:'识别: {label}',autonomyAmbient:'环境声: {label}',autonomyOfflineCmd:'本地口令: {cmd}',
+      voiceActiveAiLocal:'当前语音: AI对话 + 本地口令',voiceActiveAiOnly:'当前语音: AI对话',voiceActiveLocalOnly:'当前语音: 仅本地口令',voiceActiveAiWait:'当前语音: AI等待连接',voiceActiveOff:'当前语音: 已关闭',
+      modelSwitchesTitle:'端侧模型开关',modelAiChat:'AI 语音',modelVision:'视觉追踪',modelGesture:'手势控制',modelOfflineCmd:'离线口令',modelAmbient:'环境声',switchOn:'开',switchOff:'关'
     }
   };
   const systemLanguage=()=>/^zh(?:[-_]|$)/i.test(navigator.languages?.[0]||navigator.language||'en')?'zh':'en';

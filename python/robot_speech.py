@@ -16,7 +16,7 @@ import time
 import numpy as np
 
 from duck_sound import KINDS, amplify_sound
-from vendor.microduck_voice import SR, VARIANTS, pcm16, render, seed_from_id
+from vendor.microduck_voice import SR, TAGS as VOICE_TAGS, VARIANTS, pcm16, render, seed_from_id
 
 VOICE_MODES = ('robotese', 'human')
 MAX_PHRASE_SECONDS = 3.2
@@ -28,30 +28,43 @@ _EXCLAIM_RE = re.compile(r'[!！]|(?:太好了|真棒|哇|耶|哈哈|小心|注�
 _GREET_RE = re.compile(r'^(?:你好|您好|嗨|哈喽|早上好|下午好|晚上好|很高兴|\b(?:hi|hello|hey|good\s+(?:morning|afternoon|evening))\b)', re.I)
 
 _EMOTION_RECIPES = {
-    'happy': ('chirp', 'wheee', 'chirp'),
-    'laughing': ('chirp', 'wheee', 'greet'),
-    'excited': ('wheee', 'chirp', 'wheee'),
-    'loving': ('coo', 'chirp', 'greet'),
-    'funny': ('peck', 'chirp', 'wheee'),
-    'wheee': ('wheee', 'chirp'),
+    'happy': ('chirp', 'giggle', 'chirp'),
+    'laughing': ('giggle', 'wheee', 'greet'),
+    'excited': ('giggle', 'wheee', 'chirp'),
+    'loving': ('trill', 'coo', 'greet'),
+    'funny': ('snicker', 'peck', 'giggle'),
+    'mischievous': ('snicker', 'mumble', 'chirp'),
+    'wheee': ('wheee', 'giggle', 'chirp'),
     'surprised': ('chirp', 'inquire', 'wheee'),
-    'curious': ('chirp', 'inquire'),
-    'confused': ('inquire', 'chirp', 'inquire'),
-    'thinking': ('coo', 'inquire'),
-    'inquire': ('inquire', 'chirp'),
-    'sad': ('coo', 'coo'),
-    'crying': ('coo', 'inquire'),
-    'sleepy': ('coo',),
-    'relaxed': ('coo', 'chirp'),
-    'coo': ('coo', 'chirp'),
+    'curious': ('chirp', 'inquire', 'mumble'),
+    'confused': ('inquire', 'whimper', 'inquire'),
+    'thinking': ('mumble', 'inquire'),
+    'inquire': ('inquire', 'mumble', 'chirp'),
+    'sad': ('whimper', 'coo'),
+    'crying': ('whimper', 'whimper', 'coo'),
+    'sleepy': ('yawn', 'coo'),
+    'relaxed': ('mumble', 'trill', 'coo'),
+    'coo': ('coo', 'trill', 'mumble'),
     'angry': ('alarm', 'peck', 'alarm'),
     'shocked': ('alarm', 'inquire'),
-    'scared': ('alarm', 'coo'),
+    'scared': ('alarm', 'whimper'),
     'warning': ('alarm', 'peck'),
     'alarm': ('alarm', 'peck'),
     'peck': ('peck', 'chirp'),
-    'greet': ('greet', 'chirp'),
-    'chirp': ('chirp', 'greet'),
+    'greet': ('greet', 'trill', 'chirp'),
+    'chirp': ('chirp', 'giggle', 'trill'),
+    'trill': ('trill', 'coo'),
+    'yawn': ('yawn',),
+    'whimper': ('whimper', 'coo'),
+    'giggle': ('giggle', 'chirp'),
+    'mumble': ('mumble', 'chirp'),
+    'snicker': ('snicker', 'mumble'),
+    'tada': ('tada',),
+    'proud': ('tada', 'trill'),
+    'gag': ('gag',),
+    'disgust': ('gag', 'whimper'),
+    'disgusted': ('gag', 'whimper'),
+    'hate': ('gag', 'alarm'),
     'neutral': ('greet', 'chirp', 'coo'),
 }
 
@@ -93,7 +106,14 @@ def plan_syllables(emotion='', text='', phrase_index=0):
     # Determine syllable count from text length or fallback to emotion recipe.
     char_count = len(re.sub(r'[^\w\u4e00-\u9fff]', '', cleaned))
     if char_count == 0:
-        n_syllables = 1 if emo in ('peck', 'chirp', 'coo', 'inquire', 'alarm', 'greet', 'wheee') else 2
+        if emo in ('peck', 'alarm', 'yawn', 'whimper', 'tada', 'gag'):
+            n_syllables = 1
+        elif emo in ('curious', 'excited', 'happy', 'loving', 'confused', 'surprised', 'laughing', 'relaxed'):
+            n_syllables = 2 + (phrase_index % 2)
+        elif emo in ('chirp', 'coo', 'greet', 'inquire', 'wheee'):
+            n_syllables = 1 + (phrase_index % 2)
+        else:
+            n_syllables = 2
     elif char_count <= 5:
         n_syllables = 1
     elif char_count <= 16:
@@ -150,7 +170,7 @@ def compose_robot_phrase(emotion='', text='', identity='XGO-Duck', phrase_index=
     max_samples = int(MAX_PHRASE_SECONDS * SR)
 
     for idx, (tag, pitch_ratio, gap_s) in enumerate(plan):
-        if tag not in KINDS:
+        if tag not in VOICE_TAGS:
             tag = 'chirp'
         variant = (phrase_index * 3 + idx * 5 + len(text or '')) % VARIANTS[tag]
         raw = render(tag, seed, variant)
@@ -189,10 +209,11 @@ def compose_robot_phrase(emotion='', text='', identity='XGO-Duck', phrase_index=
 class RobotSpeechPlayer:
     """Plays local bionic duck phrases instead of human TTS and drives 50 Hz mouth sync."""
 
-    def __init__(self, app, settings=None, composer=compose_robot_phrase):
+    def __init__(self, app, settings=None, composer=compose_robot_phrase, mouth=None):
         self.app = app
         self.settings = settings
         self.composer = composer
+        self.mouth = mouth
         self.phrase_counter = 0
         self.turn_phrases = 0
         self.turn_emotion = 'neutral'
@@ -292,6 +313,12 @@ class RobotSpeechPlayer:
                     self.composer, emo, text, identity, index, rate, gain)
                 if getattr(app, '_closing', False) or getattr(app, 'aborted', False):
                     break
+                mouth = self.mouth if self.mouth is not None else getattr(app, '_mouth', None)
+                session = getattr(app, '_duck_session', None)
+                if (mouth is not None and session is not None
+                        and app.config.get('tts_mouth_enabled', True)
+                        and getattr(mouth, 'context', None) is None):
+                    mouth.begin(session)
                 ticket = self._queue_voiced_pcm(audio, phrase['pcm'])
                 self.last = dict(
                     state='playing',

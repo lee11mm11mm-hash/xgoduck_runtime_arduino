@@ -260,6 +260,76 @@ class MotionAccess:
             result = self.autonomy.set_mode(mode, reason=reason)
             return dict(result, ok=True)
 
+    def execute_offline_command(self, body):
+        """Execute a bounded local/offline voice command using the existing safety gates."""
+        if not isinstance(body, dict) or 'command' not in body:
+            raise ValueError('command is required')
+        cmd = body['command']
+        params = body.get('params') or {}
+        if cmd == 'stop':
+            with self.lock:
+                self._stop_motion('stopped by offline voice')
+            return {'status': 'completed', 'command': cmd, 'emotion': 'peck'}
+        if cmd in ('autonomy_roam', 'autonomy_companion', 'autonomy_off'):
+            mode = params.get('mode', 'off')
+            res = self.set_autonomy_mode(mode, reason=f'离线口令：{body.get("text", mode)}',
+                                         auto_stand=(mode == 'roam'))
+            return dict(res, command=cmd, emotion='wheee' if mode == 'roam' else 'greet')
+        if cmd == 'quack':
+            return {'status': 'completed', 'command': cmd, 'emotion': params.get('emotion', 'greet')}
+
+        # Motion commands temporarily use a local voice session lease.
+        with self.lock:
+            self._release_autonomy('offline voice command')
+            if self.voice_session is None:
+                self.voice_session = int(time.monotonic_ns())
+            self.voice_seen = self.clock()
+            session = self.voice_session
+
+        if cmd == 'stand':
+            res = self.start_action(kind='stand', session=session)
+            return dict(res, command=cmd, emotion='greet')
+        if cmd == 'sit':
+            res = self.start_action(kind='sit', session=session)
+            return dict(res, command=cmd, emotion='coo')
+        if cmd in ('move_forward', 'move_backward'):
+            vx = 0.10 if cmd == 'move_forward' else -0.10
+            dur = float(params.get('seconds', 2.0))
+            res = self.start_action(kind='move', twist=[vx, 0.0, 0.0], duration=dur, session=session)
+            return dict(res, command=cmd, emotion='chirp')
+        if cmd in ('turn_left', 'turn_right'):
+            wz = float(params.get('yaw_rate', 1.0 if cmd == 'turn_left' else -1.0))
+            if getattr(self.controller, 'roller_mode', False):
+                wz = max(-0.25, min(0.25, wz))
+            dur = float(params.get('seconds', 2.0))
+            res = self.start_action(kind='turn', twist=[0.0, 0.0, wz], duration=dur, session=session)
+            return dict(res, command=cmd, emotion='chirp')
+        if cmd in ('left_kick', 'right_kick', 'pick', 'roulade'):
+            res = self.start_action(kind=cmd, session=session)
+            return dict(res, command=cmd, emotion='wheee')
+        if cmd == 'shake_head':
+            emo = params.get('emotion') or ''
+            res = self.shake_head(session=session, emotion=emo)
+            return dict(res, command=cmd, emotion=emo or 'confused')
+        raise ValueError(f'unsupported offline command: {cmd}')
+
+    def shake_head(self, *, session=None, emotion=None):
+        """Queue a smooth left-right-left-center head shake (safe while standing or sitting)."""
+        steps = (
+            ([None, None, 0.36, -0.06], 0.26),
+            ([None, None, -0.36, 0.06], 0.28),
+            ([None, None, 0.28, -0.04], 0.26),
+            ([0.0, 0.0, 0.0, 0.0], 0.26),
+        )
+        first = None
+        for head, dur in steps:
+            res = self.start_action(kind='head', head=head, duration=dur, session=session)
+            if first is None:
+                first = res
+        if emotion:
+            self._dispatch_autonomy_speak({'emotion': str(emotion), 'text': ''})
+        return first or {'status': 'completed'}
+
     def _dispatch_autonomy_speak(self, speak):
         if not callable(self.speak_callback) or self._speak_busy:
             return
@@ -579,6 +649,8 @@ class MotionAccess:
                 self._release_cockpit()
                 self._stop_gamepad_travel()
                 return {'status': 'completed', 'message': 'Torque off.'}
+            if kind == 'shake_head':
+                return self.shake_head(session=session, emotion=values.get('emotion'))
             if kind not in ('stand', 'move', 'turn', 'head', 'mouth', 'pick', 'roulade',
                             'sit', 'left_kick', 'right_kick', 'walking_mode', 'default_pose'):
                 raise ValueError('unsupported duck action')
@@ -946,6 +1018,8 @@ class MotionAccess:
         job.update(state=state, elapsed_s=round(elapsed, 3), **details)
         self.recent_actions.append(dict(job))
         self._log_action(job)
+        if job['kind'] == 'roulade' and state == 'completed':
+            self._dispatch_autonomy_speak({'emotion': 'tada', 'text': ''})
 
     def _cancel_pending(self, reason):
         while self.pending:
@@ -1024,7 +1098,7 @@ class MotionAccess:
         if self.voice_session is None or self.clock() - self.voice_seen > .8:
             self.speech_mouth.override('voice unavailable')
         elif (self.action and self.action['state'] == 'running'
-              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'stand', 'sit', 'left_kick', 'right_kick')):
+              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'sit', 'left_kick', 'right_kick')):
             self.speech_mouth.override('explicit action owns mouth')
         else:
             self.speech_mouth.tick(status)

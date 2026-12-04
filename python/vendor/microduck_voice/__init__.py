@@ -12,8 +12,12 @@ import zlib
 import numpy as np
 
 SR = 48000
-TAGS = ('alarm', 'greet', 'inquire', 'peck', 'chirp', 'coo', 'wheee')
-VARIANTS = dict.fromkeys(TAGS, 10) | {'greet': 12, 'chirp': 12, 'wheee': 6}
+TAGS = ('alarm', 'greet', 'inquire', 'peck', 'chirp', 'coo', 'wheee',
+        'trill', 'yawn', 'whimper', 'giggle', 'mumble', 'snicker', 'tada', 'gag')
+VARIANTS = dict.fromkeys(TAGS, 10) | {'greet': 12, 'chirp': 12, 'wheee': 6,
+                                      'trill': 8, 'yawn': 8, 'whimper': 8,
+                                      'giggle': 8, 'mumble': 8, 'snicker': 8,
+                                      'tada': 8, 'gag': 8}
 MAX_SECONDS = 2.0
 
 
@@ -190,6 +194,114 @@ def render(tag, seed, variant=0):
         joy = replace(p, vibrato_depth=p.vibrato_depth * .5, quackiness=p.quackiness * .5)
         sig = _voice(joy, t, freq, r, am=.5, breath=.5) * env
         peak_db = -4.
+    elif tag == 'trill':
+        dur = (.36 + .22 * r.random()) / p.speed
+        t = _time(dur)
+        f = p.pitch * (.78 + .16 * r.random())
+        freq = _curve(t, [(0, f * .96), (.4 * dur, f * 1.06), (dur, f * .98)])
+        trill_p = replace(p, warble_rate=max(16., p.warble_rate * 1.4),
+                          warble_depth=max(.9, p.warble_depth * 1.3),
+                          quackiness=p.quackiness * .35, brightness=p.brightness * .55)
+        freq *= _vibrato(t, trill_p.warble_rate, trill_p.warble_depth, r.uniform(0, 2 * np.pi))
+        sig = _voice(trill_p, t, freq, r, am=.45, breath=.55) * _bell(t, dur * .14, dur * .24)
+        peak_db = -5.
+    elif tag == 'yawn':
+        dur = (.65 + .35 * r.random()) / p.speed
+        t = _time(dur)
+        f = p.pitch * (.68 + .14 * r.random())
+        freq = _curve(t, [(0, f * 1.15), (.22 * dur, f * 1.24), (.70 * dur, f * .78), (dur, f * .62)])
+        yawn_p = replace(p, breath=max(.22, p.breath + .16), quackiness=p.quackiness * .22,
+                         brightness=p.brightness * .35, vibrato_depth=p.vibrato_depth * .45)
+        sig = _voice(yawn_p, t, freq, r, am=.2, breath=1.1) * _bell(t, dur * .20, dur * .35)
+        peak_db = -6.
+    elif tag == 'whimper':
+        dur = (.28 + .16 * r.random()) / p.speed
+        t = _time(dur)
+        f = p.pitch * (.86 + .16 * r.random())
+        freq = _curve(t, [(0, f * 1.06), (.35 * dur, f * .95), (dur, f * .72)])
+        w_p = replace(p, nasal=min(1.0, p.nasal + .25), quackiness=p.quackiness * .45,
+                      vibrato_rate=max(6.0, p.vibrato_rate), vibrato_depth=max(.45, p.vibrato_depth))
+        sig = _voice(w_p, t, freq, r, am=.35, breath=.6) * _bell(t, dur * .12, dur * .32)
+        peak_db = -5.
+    elif tag == 'giggle':
+        notes = 3 if r.random() < .7 else 4
+        parts = []
+        base_f = p.pitch * (1.05 + .22 * r.random())
+        for k in range(notes):
+            d = (.075 + .035 * r.random()) / p.speed
+            fk = base_f * (1.0 + .08 * (k % 2) + .05 * r.random())
+            parts.append(_chirp_syllable(p, r, fk, d, [(0, .92), (.45 * d, 1.16), (d, .96)]))
+            if k < notes - 1:
+                parts.append(np.zeros(int((.035 + .025 * r.random()) / p.speed * SR)))
+        sig = np.concatenate(parts)
+        peak_db = -4.5
+    elif tag == 'mumble':
+        notes = 2 if r.random() < .6 else 3
+        parts = []
+        base_f = p.pitch * (.55 + .15 * r.random())
+        m_p = replace(p, brightness=p.brightness * .35, quackiness=p.quackiness * .4,
+                      breath=max(.10, p.breath))
+        for k in range(notes):
+            d = (.10 + .06 * r.random()) / p.speed
+            tk = _time(d)
+            fk = base_f * (.94 + .12 * r.random())
+            freq_k = _curve(tk, [(0, fk * .96), (.5 * d, fk * 1.04), (d, fk * .92)])
+            parts.append(_voice(m_p, tk, freq_k, r, am=.25, breath=.6) * _bell(tk, d * .18, d * .28))
+            if k < notes - 1:
+                parts.append(np.zeros(int((.045 + .035 * r.random()) / p.speed * SR)))
+        sig = np.concatenate(parts)
+        peak_db = -7.
+    elif tag == 'snicker':
+        notes = 3 if r.random() < .5 else 4
+        parts = []
+        base_f = p.pitch * (.76 + .16 * r.random())
+        steps = (1.00, 1.09, .97, .88)
+        snk_p = replace(p, nasal=min(1.0, p.nasal + .35), quackiness=min(1.0, p.quackiness + .25),
+                        brightness=p.brightness * .85, breath=max(.14, p.breath + .08))
+        for k in range(notes):
+            is_last = (k == notes - 1)
+            d = ((.12 + .05 * r.random()) if is_last else (.065 + .025 * r.random())) / p.speed
+            tk = _time(d)
+            fk = base_f * steps[k % len(steps)] * (.96 + .08 * r.random())
+            end_mul = .76 if is_last else .92
+            freq_k = _curve(tk, [(0, fk * 1.04), (.35 * d, fk * 1.12), (d, fk * end_mul)])
+            env_k = _decay(tk, _attack(snk_p, d, .8), d * (.55 if is_last else .42))
+            parts.append(_voice(snk_p, tk, freq_k, r, am=.6, breath=1.1 if is_last else .7) * env_k)
+            if not is_last:
+                parts.append(np.zeros(int((.045 + .03 * r.random()) / p.speed * SR)))
+        sig = np.concatenate(parts)
+        peak_db = -4.5
+    elif tag == 'tada':
+        # Reversed two-note fanfare ("ta-da!"): high crisp "ta" followed by a lower steady "da~".
+        ta_f = p.pitch * (1.22 + .08 * r.random())
+        proud_p = replace(p, brightness=min(.75, p.brightness + .22),
+                          quackiness=min(1.0, p.quackiness * .70 + .15),
+                          sharpness=max(.65, p.sharpness))
+        d1 = (.090 + .02 * r.random()) / p.speed
+        t1 = _time(d1)
+        f1 = _curve(t1, [(0, ta_f * .98), (.35 * d1, ta_f * 1.03), (d1, ta_f)])
+        n1 = _voice(proud_p, t1, f1, r, am=.40, breath=.35) * _decay(t1, _attack(proud_p, d1, .9), d1 * .72)
+        gap = np.zeros(int((.045 + .015 * r.random()) / p.speed * SR))
+        d2 = (.48 + .10 * r.random()) / p.speed
+        t2 = _time(d2)
+        da_f = ta_f * 0.64  # lower steady drop for "da~"
+        flat_p = replace(proud_p, vibrato_depth=0.0, jitter=proud_p.jitter * .3)
+        f2 = np.full_like(t2, da_f)
+        n2 = _voice(flat_p, t2, f2, r, am=.40, breath=.30) * _decay(t2, _attack(flat_p, d2, .85), d2 * .75)
+        sig = np.concatenate((n1, gap, n2))
+        peak_db = -3.5
+    elif tag == 'gag':
+        # Disgusted / gagging retch ("yue-ugh!"): low nasal throaty wobble + breathy drop.
+        dur = (.38 + .14 * r.random()) / p.speed
+        t = _time(dur)
+        f = p.pitch * (.54 + .10 * r.random())
+        freq = _curve(t, [(0, f * 1.18), (.18 * dur, f * 1.32), (.52 * dur, f * .92), (dur, f * .68)])
+        gag_p = replace(p, nasal=1.0, quackiness=min(1.0, p.quackiness + .40),
+                        brightness=p.brightness * .55, am_rate=max(26., p.am_rate),
+                        am_depth=max(.65, p.am_depth), vibrato_rate=max(11., p.vibrato_rate * 1.5),
+                        vibrato_depth=max(.75, p.vibrato_depth * 1.4), breath=max(.28, p.breath + .20))
+        sig = _voice(gag_p, t, freq, r, am=1.0, breath=1.3) * _bell(t, dur * .08, dur * .26)
+        peak_db = -4.0
     else:
         duration = dict(alarm=(.20, .12), inquire=(.42, .25), peck=(.16, .12), coo=(.85, .55))[tag]
         duration = (duration[0] + duration[1] * r.random()) / p.speed

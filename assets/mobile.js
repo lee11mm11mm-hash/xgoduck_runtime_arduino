@@ -8,6 +8,7 @@
   let chosenHud,previousHud;
   const duckSounds=[...document.querySelectorAll('[data-duck-sound]')];
   const autonomyButtons=[...document.querySelectorAll('[data-autonomy]')];
+  const featureButtons=[...document.querySelectorAll('[data-autonomy-feature]')];
   const voiceReplyButton=$('voiceReplyMode');
   const compactLayout=window.matchMedia('(max-width:600px), (max-width:1080px) and (max-height:520px), (pointer:coarse) and (max-width:1080px)');
   const topHud=document.querySelector('.top'),bottomHud=document.querySelector('.bottom');
@@ -368,9 +369,28 @@
       voiceReplyButton.textContent=t(isRobotese?'voiceModeRobotese':'voiceModeHuman');
       voiceReplyButton.disabled=autonomyBusy||!robot;
     }
+    for(const button of featureButtons){
+      const key=button.dataset.autonomyFeature;
+      const enabled=key==='offline_commands_enabled'?Boolean(autonomy?.[key]):autonomy?.[key]!==false;
+      const labelKey=button.dataset.i18n;
+      button.setAttribute('aria-checked',String(enabled));
+      button.classList.toggle('active',enabled);
+      if(labelKey)button.textContent=`${t(labelKey)} · ${t(enabled?'switchOn':'switchOff')}`;
+      button.disabled=autonomyBusy||!robot;
+    }
     const statusEl=$('autonomyStatus');
     if(!statusEl)return;
     const parts=[];
+    const aiOn=autonomy?.ai_chat_enabled!==false;
+    const aiLive=aiOn&&Boolean(autonomy?.cloud_connected);
+    const localOn=Boolean(autonomy?.offline_commands_enabled)&&Boolean(autonomy?.offline_commands?.available);
+    if(aiLive&&localOn)parts.push(t('voiceActiveAiLocal'));
+    else if(aiLive)parts.push(t('voiceActiveAiOnly'));
+    else if(localOn)parts.push(t('voiceActiveLocalOnly'));
+    else if(aiOn)parts.push(t('voiceActiveAiWait'));
+    else parts.push(t('voiceActiveOff'));
+    const lastCmd=autonomy?.offline_commands?.last_command;
+    if(lastCmd?.text)parts.push(t('autonomyOfflineCmd',{cmd:lastCmd.text}));
     if(autonomy?.reason&&mode!=='off')parts.push(autonomy.reason);
     const doa=autonomy?.doa?.last_event;
     if(doa&&Number.isFinite(doa.azimuth_deg)&&doa.age_s<=3){
@@ -379,6 +399,8 @@
     }
     const target=autonomy?.vision?.target;
     if(target&&target.age_s<=2)parts.push(t('autonomyVision',{label:target.label}));
+    const amb=autonomy?.ambient?.last_event;
+    if(amb&&amb.age_s<=3)parts.push(t('autonomyAmbient',{label:window.DuckI18n.language==='zh'?(amb.label_cn||amb.label_en):amb.label_en}));
     statusEl.textContent=parts.join(' · ');
   }
   for(const button of autonomyButtons){
@@ -399,6 +421,18 @@
       autonomyBusy=true;render();
       try{
         autonomy=await api('autonomy',{voice_reply_mode:next});
+      }catch(error){notify(message(error));}
+      finally{autonomyBusy=false;render();}
+    };
+  }
+  for(const button of featureButtons){
+    button.onclick=async()=>{
+      if(autonomyBusy)return;
+      const key=button.dataset.autonomyFeature;
+      const next=!(autonomy?.[key]!==false);
+      autonomyBusy=true;render();
+      try{
+        autonomy=await api('autonomy',{[key]:next});
       }catch(error){notify(message(error));}
       finally{autonomyBusy=false;render();}
     };

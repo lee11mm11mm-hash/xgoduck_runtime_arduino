@@ -252,3 +252,173 @@ class SoundLocalizer:
                 last_rms=round(self.last_rms, 5),
                 last_event=event,
             )
+
+
+class OfflineDoaCapture:
+    """Standalone USB mic capture for SoundLocalizer and offline voice commands."""
+
+    def __init__(self, localizer, *, mono_observer=None, clock=time.monotonic):
+        self.localizer = localizer
+        self.mono_observer = mono_observer
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._queue = deque(maxlen=16)
+        self._stream = None
+        self._thread = None
+        self._signature = None
+        self._next_retry = 0.0
+        self.capture_channels = None
+        self.last_error = ''
+
+    @staticmethod
+    def _cfg_signature(cards, cfg):
+        return (
+            [(c['key'], c['card']) for c in cards if c.get('input')],
+            cfg.get('input_device'),
+            cfg.get('input_auto_gain'),
+            cfg.get('input_sample_rate'),
+            cfg.get('input_gain_db', 0),
+            cfg.get('input_channel_mode', 'auto'),
+        )
+
+    def running(self):
+        with self._lock:
+            return self._stream is not None and self._thread is not None and self._thread.is_alive()
+
+    def ensure(self, want, cfg):
+        """Start, refresh on USB device/config change, or stop standalone capture."""
+        if not want:
+            self.stop()
+            return False
+        now = self.clock()
+        from audio_devices import usb_audio_cards
+        cards = usb_audio_cards()
+        if not any(c.get('input') for c in cards):
+            self.stop()
+            return False
+        sig = self._cfg_signature(cards, cfg)
+        if self.running() and sig == self._signature:
+            return True
+        if self.running():
+            self.stop()
+        if now < self._next_retry:
+            return False
+        try:
+            self._start(cards, cfg, sig)
+            return True
+        except Exception as exc:
+            self.last_error = str(exc)[:160]
+            self._next_retry = self.clock() + 2.0
+            self.stop()
+            return False
+
+    def _start(self, cards, cfg, sig):
+        import os
+        import sys
+        from audio_devices import (CaptureGain, capture_capabilities, prepare_capture,
+                                   prepare_portaudio, select_audio)
+        from capture_channels import CaptureChannels, hardware_channels
+
+        input_card = select_audio(cards, 'input', cfg.get('input_device'))
+        try:
+            output_card = select_audio(cards, 'output', cfg.get('output_device'))
+        except ValueError:
+            output_card = input_card
+        prepare_capture(input_card, cfg.get('input_auto_gain'))
+        os.environ['ALSA_CONFIG_PATH'] = str(prepare_portaudio(input_card, output_card))
+        already_imported = 'sounddevice' in sys.modules
+        import sounddevice as sd
+        if already_imported:
+            sd._terminate()
+            sd._initialize()
+        devices = sd.query_devices()
+        channels = hardware_channels(devices, input_card)
+        capabilities = capture_capabilities(input_card)
+        if capabilities.get('channels'):
+            channels = min(2, max(capabilities['channels']))
+        capture_rate = cfg.get('input_sample_rate')
+        if (capture_rate is None and input_card['key'].startswith('usb:0c45:636b:')
+                and 48000 in capabilities.get('rates', [])):
+            capture_rate = 48000
+        prepare_portaudio(input_card, output_card, capture_rate, channels)
+        sd._terminate()
+        sd._initialize()
+        devices = sd.query_devices()
+        choices = [i for i, d in enumerate(devices) if 'duck_input' in d['name'] and d['max_input_channels'] > 0]
+        if not choices:
+            raise ValueError('ALSA plug device unavailable: duck_input')
+        input_index = choices[0]
+
+        gain = CaptureGain(cfg.get('input_gain_db', 0))
+        cc = CaptureChannels(channels, cfg.get('input_channel_mode', 'auto'),
+                             stereo_observer=self.localizer.observe)
+        self._stop.clear()
+        self._wake.clear()
+        self._queue.clear()
+
+        def callback(indata, frames, time_info, status):
+            if self._stop.is_set():
+                return
+            self._queue.append(np.asarray(indata, dtype=np.float32).copy())
+            self._wake.set()
+
+        stream = sd.InputStream(
+            device=input_index,
+            samplerate=16000,
+            channels=channels,
+            dtype='float32',
+            blocksize=960,
+            latency=0.32,
+            callback=callback,
+        )
+        try:
+            stream.start()
+        except Exception:
+            stream.close()
+            raise
+
+        def worker():
+            while not self._stop.is_set():
+                self._wake.wait(0.2)
+                self._wake.clear()
+                while not self._stop.is_set():
+                    try:
+                        block = self._queue.popleft()
+                    except IndexError:
+                        break
+                    try:
+                        mono = cc.floats(gain.floats(block))
+                        if callable(self.mono_observer):
+                            self.mono_observer(mono)
+                    except Exception as exc:
+                        self.last_error = str(exc)[:160]
+
+        thread = threading.Thread(target=worker, name='offline-doa', daemon=True)
+        with self._lock:
+            self._stream = stream
+            self._thread = thread
+            self._signature = sig
+            self.capture_channels = cc
+            self.last_error = ''
+        thread.start()
+        print(f'[doa] offline capture started: channels={channels} rate={capture_rate or "auto"}', flush=True)
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+        with self._lock:
+            stream, self._stream = self._stream, None
+            thread, self._thread = self._thread, None
+            self._signature = None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        self._queue.clear()
+

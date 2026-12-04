@@ -712,7 +712,7 @@ class AudioCodec:
             print(f"[audio] 预缓冲残余放行 {len(self._prebuf)}帧 (tts stop)")
             self._prebuf = None
 
-    def play_wav(self, path: str, volume: float = 1.0):
+    def play_wav(self, path: str, volume: float = 1.0, *, mouthless: bool = True):
         """播放本地 WAV 提示音: 解码 → 单声道 → 重采样到输出采样率 → 混入播放缓冲。
 
         与 opus 播放共用同一输出流/回调缓冲, 不会与 TTS 抢占声卡设备;
@@ -741,24 +741,25 @@ class AudioCodec:
             with self._play_pcm_lock:
                 if generation != self._pcm_generation:
                     return
-                self._append_local_pcm_locked(pcm)
+                self._append_local_pcm_locked(pcm, mouthless=mouthless)
             print(f"[audio] 提示音已入队: {os.path.basename(path)} "
                   f"({len(pcm)//2/self.output_rate:.2f}s)")
         except Exception as e:
             print(f"[audio] 提示音播放失败 ({path}): {e}")
 
-    def _append_local_pcm_locked(self, pcm):
-        """Queue an audible cue whose samples must not animate the TTS mouth."""
+    def _append_local_pcm_locked(self, pcm, *, mouthless=False):
+        """Queue local PCM; optionally suppress mouth animation for silent cues."""
         if not pcm:
             return
-        start = self._play_pcm_offset + len(self._play_pcm_buf)
-        end = start + len(pcm)
-        if self._mouthless_ranges and self._mouthless_ranges[-1][1] == start:
-            start = self._mouthless_ranges.pop()[0]
-        self._mouthless_ranges.append((start, end))
+        if mouthless:
+            start = self._play_pcm_offset + len(self._play_pcm_buf)
+            end = start + len(pcm)
+            if self._mouthless_ranges and self._mouthless_ranges[-1][1] == start:
+                start = self._mouthless_ranges.pop()[0]
+            self._mouthless_ranges.append((start, end))
         self._play_pcm_buf += pcm
 
-    def queue_local_pcm(self, pcm):
+    def queue_local_pcm(self, pcm, *, mouthless=False):
         """Queue one bounded mono PCM16 call on an idle, running output stream.
 
         Product MCP adapter owns capture/TTS scheduling. Returns a generation
@@ -772,7 +773,7 @@ class AudioCodec:
             if not self.is_playback_idle():
                 raise ValueError('Chat speaker busy')
             with self._play_pcm_lock:
-                self._append_local_pcm_locked(pcm)
+                self._append_local_pcm_locked(pcm, mouthless=mouthless)
                 return self._pcm_generation
 
     def local_pcm_current(self, generation):

@@ -351,6 +351,10 @@ dialog::backdrop {background: #0009; backdrop-filter: blur(5px)}
 .autonomy-row {display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px}
 .autonomy-row button {font-size: 11px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: #0d202aef; color: #d8ece6}
 .autonomy-row button.active {background: #1d4d40; border-color: var(--mint); color: #d9ffef}
+.autonomy-row button[data-autonomy-feature] {display: inline-flex; align-items: center; gap: 5px; background: rgba(13, 32, 42, 0.58); border-color: rgba(255, 255, 255, 0.16); color: #879fa1}
+.autonomy-row button[data-autonomy-feature]::before {content: ''; width: 7px; height: 7px; border-radius: 50%; background: #5a7074; flex: none}
+.autonomy-row button[data-autonomy-feature].active {background: #185745; border-color: #45e2b5; color: #eafff7; box-shadow: 0 0 0 1px rgba(69, 226, 181, 0.25) inset}
+.autonomy-row button[data-autonomy-feature].active::before {background: #45e2b5; box-shadow: 0 0 6px #45e2b5}
 .autonomy-status {margin: 4px 0 0; font-size: 11px; color: #9ecfc2; min-height: 14px}
 .autonomy-status:empty {display: none}
 #compactActions button {min-height: 44px}

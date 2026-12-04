@@ -137,6 +137,13 @@
             <button type="button" data-autonomy="roam" aria-pressed="false" data-i18n="autonomyRoam">自主漫游</button>
             <button id="voiceReplyMode" type="button" role="switch" aria-checked="true" data-i18n="voiceModeRobotese">机器人鸭语</button>
           </div>
+          <div id="autonomyModels" class="autonomy-row" role="group" aria-label="端侧模型开关" data-i18n-aria-label="modelSwitchesTitle">
+            <button type="button" data-autonomy-feature="ai_chat_enabled" role="switch" aria-checked="true" data-i18n="modelAiChat">AI 语音</button>
+            <button type="button" data-autonomy-feature="vision_tracking_enabled" role="switch" aria-checked="true" data-i18n="modelVision">视觉追踪</button>
+            <button type="button" data-autonomy-feature="gesture_control_enabled" role="switch" aria-checked="true" data-i18n="modelGesture">手势控制</button>
+            <button type="button" data-autonomy-feature="offline_commands_enabled" role="switch" aria-checked="false" data-i18n="modelOfflineCmd">离线口令</button>
+            <button type="button" data-autonomy-feature="ambient_sound_enabled" role="switch" aria-checked="true" data-i18n="modelAmbient">环境声</button>
+          </div>
           <p id="autonomyStatus" class="autonomy-status" role="status"></p>
         </div>
         <button type="button" class="stop-action" data-motion="stop" data-i18n="actionStop" disabled>停止移动</button>

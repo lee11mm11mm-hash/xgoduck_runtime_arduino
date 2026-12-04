@@ -37,8 +37,8 @@ def amplify_sound(pcm, gain=1., headroom_db=0.):
 
 
 class DuckSoundPlayer:
-    def __init__(self, app, settings, render=sound_pcm):
-        self.app, self.settings, self.render = app, settings, render
+    def __init__(self, app, settings, render=sound_pcm, mouth=None):
+        self.app, self.settings, self.render, self.mouth = app, settings, render, mouth
         self.task = None
         self.playing = False
         self.replaying = False
@@ -124,6 +124,7 @@ class DuckSoundPlayer:
         wake_running = False
         ticket = None
         completed = False
+        mouth_started = False
         self.last = dict(state='preparing', kind=kind)
         try:
             variant = self.variants[kind]
@@ -148,6 +149,12 @@ class DuckSoundPlayer:
             play_state = app.state
             audio.set_capture_enabled(False)  # Local calls must not become new ASR input.
             self.playing = True
+            session = getattr(app, '_duck_session', None)
+            if (self.mouth is not None and session is not None
+                    and app.config.get('tts_mouth_enabled', True)
+                    and getattr(self.mouth, 'context', None) is None):
+                self.mouth.begin(session)
+                mouth_started = True
             ticket = audio.queue_local_pcm(pcm)
             self.variants[kind] = (variant + 1) % count
             self.last = dict(state='playing', kind=kind, variant=variant, software_gain=software_gain,
@@ -173,6 +180,8 @@ class DuckSoundPlayer:
             self.last = dict(self.last, state='error', reason=str(exc))
             raise
         finally:
+            if mouth_started and self.mouth is not None:
+                self.mouth.stop()
             if ticket is not None and not completed and self.playing and audio.local_pcm_current(ticket):
                 audio.clear_play_queue()
             self.task = None

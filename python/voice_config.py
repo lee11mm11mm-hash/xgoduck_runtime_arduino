@@ -17,7 +17,8 @@ DEFAULTS = dict(enabled=True, language='cn', enable_wakeword=True, enable_aec=Fa
                 tts_mouth_enabled=True, input_channel_mode='auto', input_sample_rate=None,
                 aec_output_headroom_db=0, voice_reply_mode='robotese',
                 doa_enabled=True, doa_mic_spacing_m=0.05, doa_swap_channels=False, doa_invert_right=False,
-                vision_tracking_enabled=True)
+                vision_tracking_enabled=True, gesture_control_enabled=True,
+                offline_commands_enabled=False, ambient_sound_enabled=True)
 
 
 def wake_profile(config):

@@ -268,6 +268,17 @@ class MouthPublisherTest(unittest.TestCase):
         self.assertLess(max(b-a for a,b in zip(stamps, stamps[1:])), .041)
         self.assertEqual(p.errors, 0)
 
+    def test_zero_delay_alsa_plug_callback_publishes_clamped_points(self):
+        self.p.begin(101)
+        # On Linux ALSA plug devices, outputBufferDacTime can equal currentTime (delay=0).
+        self.p.observe(tone(seconds=.06), 16000, 100.)
+        self.p.process_once()
+        self.send.assert_called_once()
+        points = self.send.call_args.args[0]['points']
+        self.assertEqual(len(points), 3)
+        self.assertEqual([t for t, _ in points], [100., 100., 100.])
+        self.assertGreater(points[-1][1], 0.)
+
 
 class MouthMotionTest(unittest.TestCase):
     def setUp(self):
@@ -510,6 +521,15 @@ class MouthMotionTest(unittest.TestCase):
         request(port, 'fixture', '/speech-mouth', body)
         self.assertEqual(self.c.mouth, MIN_DEGREES)
         self.assertIsNone(self.access.action)
+
+    def test_zero_delay_point_with_ipc_jitter_and_active_stand_still_animates_mouth(self):
+        self.access.start_action(kind='stand', session=101)
+        self.assertEqual(self.access.action['kind'], 'stand')
+        # Simulate point clamped at t=self.f.now arriving 5ms later (due to IPC jitter).
+        res = self.access.speech(101, 2, 1, [[self.f.now - .005, 8.5]])
+        self.assertTrue(res['ok'])
+        self.f.advance(.05)
+        self.assertEqual(self.c.mouth, 8.5)
 
 
 class MouthApplicationTest(unittest.TestCase):

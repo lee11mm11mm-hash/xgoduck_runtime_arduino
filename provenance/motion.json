@@ -44,7 +44,7 @@
   },
   "previous_motion_baseline": {
     "source_kind": "local-directory",
-    "source_label": "稳定版本-hanqing/xgoduck_runtime_arduino-master",
+    "source_label": "\u7a33\u5b9a\u7248\u672c-hanqing/xgoduck_runtime_arduino-master",
     "integration": "Stable control/calibration/servo web files and MCU protocol. Retain AI source ownership and independent ToF task. AppController blocks arming for nondefault legacy software zeros until all hardware centers are acknowledged. Chat/media/dual-mic/wake/mouth remain."
   },
   "sha256": {
@@ -65,8 +65,8 @@
     "python/forward_avoidance.py": "585e44926c1d023f048d0b4f8dbf3a883882cdfb3406409c5085207a51feff3c",
     "python/gamepad.py": "defce4fc29d7eb564136797c2ddfcade9169540391591df352406093548f256c",
     "python/heading.py": "322f28038ae4e70fa5b585cef5b9617c50dfc6fa93f68d8550ed0eac59a036cb",
-    "python/main.py": "3d0f8c1ae77f35390a510eccbfd796f557e0f358d0535ea24258508c15556309",
-    "python/motion_access.py": "7919258efe9a266b7068a8a3b03d8a6998eb40fa7fafd019803a15913fb20f89",
+    "python/main.py": "764c3fbd05cd39b663b5910a1a7cc32c891a1874e40d083ca046958c34de96d5",
+    "python/motion_access.py": "62995366921505f8cd6112928c76166a6fe25578ae8bc6edc9545916155e5eff",
     "python/motion_calibration.py": "4dbb8b0cba6958e3594f024eac463c4c49cb571e1a3725301018f86a607f31d0",
     "python/policy.py": "6c576113c2b545b8aba66e02516dbf785ffcc5174bbe42e9cb72c0a6bc9d6251",
     "python/proc.py": "b4d038bb5c9844284fbc6ad500ad907e619e39488ec3714f6c2cddfba7fdf488",
@@ -183,7 +183,7 @@
   "preserved_sha256": {
     "assets/app-version.css": "cad7571420502b29b7f05706b493633b2c96d2ee89ec678cec8d659cda6e9a84",
     "assets/app-version.js": "29d82533841c21eee4b7bac3aef6038d926a03f2c3779af5fda5411d8e394294",
-    "assets/mobile-i18n.js": "27e1e5058326e349a4ec7527dc9777af5a20605b8ff659b4a9f7df00914e43b0",
+    "assets/mobile-i18n.js": "2a42650f75c298b8c7a0f5d242293f226a9ac8f6cc6e0320a309ee7c6a9bb505",
     "assets/mobile-tof.css": "723c3d367c00e75b08859384c405c0c70006317873ace20edd4ac25877eabb7a",
     "assets/mobile-tof.js": "59400378ffd881938606bf14f4ae43d6d355daa24daab32e5aaecaadacfeb0dd",
     "python/tof_status.py": "9088d2aa027528d608de1513cc889a2ce92ad954342221739b9780aabb2d6fb9",
@@ -200,9 +200,9 @@
     "assets/mobile-fullscreen.js": "3aaa6b6176ada05132428a10ab6eedc3e71a4937b3a9d7d88d261cbc2f8a4328",
     "assets/mobile-icon.svg": "722df2455afe3e2ee47743e8ab371b5138299574c41aec5e56f103f3df081727",
     "assets/mobile-pcm.js": "2521318e650247b2a7b43f8a99569cb45ff5cba1efb00276fc985e35cf0fa2de",
-    "assets/mobile.css": "1c1f4d41622495cfd67bb708b799a9ddcee5575f18fb57b4101439a15a6dc7bb",
-    "assets/mobile.html": "25d0265432e13e4912d29c08904ed1b360fbb045e9a4f73245a2241ad5ee1d3b",
-    "assets/mobile.js": "0d06de722794e4f6e8479f158476c78dded6d32efbdc20a86643569cd574fcba",
+    "assets/mobile.css": "34b54bf67a0656ce4c57b187be7ed096124569fda25c6481cfec2b53d2372113",
+    "assets/mobile.html": "50a88f9b2c9ad05b72c35499f8db7c6a7090b39bd38942d1a75e11dea8e61195",
+    "assets/mobile.js": "265d136fb36f602103d18d4282ca11f55dca52a88afcacfb2cf185f54d7a5911",
     "assets/mobile-motion.js": "4ac5ef6ba9dc70a7bcc994c7b8c93ab986e8bf6992f44b21245336438f60414b",
     "assets/mobile.webmanifest": "2194fa670294844db7bd82cd5d8f3c3dc222633642caa3fc31e7f34c854f4c9f",
     "assets/usb-role.js": "431f8e1a3e6dd1b933969e30592a79b83a5f4ff7f972fca10e762490d71938ab",
@@ -211,7 +211,7 @@
     "python/audio_devices.py": "ededf6a420318d90a49f511a09becfd16ec3842d5f5c2b550e99c0a5e7c7cb0a",
     "python/camera.py": "09c1d12252cf4c8ee3a61590b01c9c586704856839fb743344a1c5cd036953ee",
     "python/camera_capture.py": "fc92fe9968ff28736c81386d3a2904941b5c7f0665f2824a7eb5fad792e9e2e4",
-    "python/capture_channels.py": "a4df12c187f7918c9ea80321d82a41a56da9c5764ee4705196e0824f4e52b491",
+    "python/capture_channels.py": "18afc9e2ca6568560dbb4ca2f930b9c2de62fd6091c270050470b88e6e1ee0bc",
     "python/connection_sounds.py": "30f21109490e3fc21b7f3b2cf06ae620bfa58085a0bae562b71c3f379aef5b6a",
     "python/duck_sound.py": "507548a507a5741140e8cfc34fa85d65bd201ee4973e653c50554c7275e2b056",
     "python/local_ipc.py": "f258dda240f282f07ca4c6b82465b630cec2ab719c275626cd25209cde52e8e9",
@@ -222,7 +222,7 @@
     "python/mouth_ipc.py": "4d3f19518f569f194ff5b2f0f488d7494e2b343e0151c601e27768ebe11da523",
     "python/no_audio.py": "f120b9eaefa361db3d1c0a78acfec45052fceaab13604c7cdf3d198536111231",
     "python/onboarding.py": "9549ab222a7b4a607f75da0915fc6022b8f47b29325541b34a21add457b93400",
-    "python/requirements.txt": "dae5a3e3391472e0bd35249c99942781cc67488625fcf3c908fddfcdf5745e91",
+    "python/requirements.txt": "1441ad31bec8ecb3941b3e119c278581016a0f6b46d3918f87d81335233b836c",
     "python/usb_startup.py": "4d553730acda7a944c4f8af86ad044185d92415e769e5881b5becd9eb8031a52",
     "python/vendor/luwu_os/LICENSE": "ceb6e06c708f6ce983ea2be4adbb1b852ff29d807bd8980bc4bffc69b8a38186",
     "python/vendor/luwu_os/apps/ai/wakeword_manager.py": "800e178b31653180c50825ed65ced38b1599f662e5ce556921e2a4bdf8876a8d",
@@ -251,9 +251,9 @@
     "python/vendor/microduck_voice/NOTICE.md": "8b600d72ccaca4acf005e07394aff20e736f44f3eea55299b93bb6f766163f96",
     "python/vendor/microduck_voice/__init__.py": "59e18e22c2c5da037ff0d2a8d06468c8f48dc514433fc67a23c117232465292c",
     "python/voice_application.py": "45e76ceff143aff9d868c061934417cdae4c5606fcae078aec15e326252298e9",
-    "python/voice_config.py": "6c9f2cef287ef5a34e129529231889bdfef98640515df52ad64f67b910ba22d3",
+    "python/voice_config.py": "c316dcf9c730ac621dd5d298c1e59a857c7d522dd3657dbd59e91055dba96102",
     "python/voice_media.py": "f4f937dec11dd1d5a1f62e1723ada7618482b25fb87bd6db6a2f06434288a466",
-    "python/voice_process.py": "097b5777b1d29f67e8bd1ffb7c1e63f0f3d3a1e5b9e1b0a8eba127236c73e243",
+    "python/voice_process.py": "3dac2cb21f0955197247d7a216f49677c4e5f637e20513851c11751a4566ce22",
     "python/voice_supervisor.py": "fe38af4572b30e11af3ce0fc0e1189cf6937b8422b96a338c6a6207761dc368c",
     "sketch/src/vl53l5cx/LICENSE.md": "ef6aa872e1cec61f008808bc061d047bfdd83cbcf3da59c232c8a65f70303f63",
     "sketch/src/vl53l5cx/SparkFun_VL53L5CX_IO.cpp": "9c7668b87766eac634d1b008e46e4528726144ffa26923838799ad3af17b43f0",
@@ -477,7 +477,7 @@
       "python/vendor/luwu_os/assets/music/send.wav": "f6bbde0dc3ddb603d09a43e7f748500bc2efeff437195daf33afca53717098f3",
       "python/vendor/luwu_os/assets/music/ding.wav": "b2187454c169624e7198ad58eba1ec509fd4702cd1963864d7e89fdda52419ca"
     },
-    "reason": "Use 300 ms cues with 2× PCM amplitude for send and 3× for reply completion relative to the 0.2.34 assets."
+    "reason": "Use 300 ms cues with 2\u00d7 PCM amplitude for send and 3\u00d7 for reply completion relative to the 0.2.34 assets."
   },
   "local_aec_overlay": {
     "manifest": "provenance/local-aec.json",
@@ -588,12 +588,12 @@
       "voice": "XGO Duck custom voice",
       "cn": {
         "path": "python/assets/low-battery-cn.wav",
-        "text": "当前电量低，请先关机充电，关机充电哦，我现在准备卸力了。",
+        "text": "\u5f53\u524d\u7535\u91cf\u4f4e\uff0c\u8bf7\u5148\u5173\u673a\u5145\u7535\uff0c\u5173\u673a\u5145\u7535\u54e6\uff0c\u6211\u73b0\u5728\u51c6\u5907\u5378\u529b\u4e86\u3002",
         "sha256": "b765ab7b88f8cc0d9a3f6a0dd2f30039aef7cd776b8ba6479b0ff53ab5b05651"
       },
       "en": {
         "path": "python/assets/low-battery-en.wav",
-        "text": "My battery is low. Please turn me off and charge me. Remember to turn me off before charging. I’m about to release my joints.",
+        "text": "My battery is low. Please turn me off and charge me. Remember to turn me off before charging. I\u2019m about to release my joints.",
         "sha256": "88eab74bbbd9a9eba7d333f56df4bbd2e219a89fe2c58940988da6bea9374487"
       }
     }
@@ -674,7 +674,7 @@
     ]
   },
   "servo_page_locale_overlay": {
-    "scope": "Servo setup uses simplified Chinese for a Chinese primary browser language and English otherwise. Navigation, setup, scanning, gain readback, and protection messages follow that locale. The calibration navigation uses 标定. The manual switch keeps the current scan and readback results.",
+    "scope": "Servo setup uses simplified Chinese for a Chinese primary browser language and English otherwise. Navigation, setup, scanning, gain readback, and protection messages follow that locale. The calibration navigation uses \u6807\u5b9a. The manual switch keeps the current scan and readback results.",
     "files": [
       "assets/servo.html",
       "assets/servo.js",

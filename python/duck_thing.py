@@ -11,7 +11,7 @@ MCP_MAX_LINEAR_SPEED = .15
 
 class DuckThing(Thing):
     def __init__(self, port, token, settings=None, session=None, clock=time.monotonic, sound_player=None):
-        super().__init__('Duck', 'XGO Duck 双足机器鸭：站立、坐下、行走、滚轮、转向、左右踢球、拜年、前拱上挑、头部、嘴部、抓取和翻滚')
+        super().__init__('Duck', 'XGO Duck 双足机器鸭：站立、坐下、倒立、行走、滚轮、转向、左右踢球、拜年、前拱上挑、头部、嘴部、抓取和翻滚')
         self.port, self.token = port, token
         self.session = session
         self.clock = clock
@@ -75,6 +75,7 @@ class DuckThing(Thing):
         self.add_method('RightKick', '右脚踢球约0.4秒；若处于坐姿会先起立，站稳后踢，查GetStatus', [], lambda _: self.action(kind='right_kick'))
         self.add_method('Bainian', '站立作揖拜年约4秒，之后自动起身站稳；若处于坐姿会先起立，查GetStatus', [], lambda _: self.action(kind='bainian'))
         self.add_method('HeadFlick', '前拱上挑顶球约2秒，甩头上挑后顺势站稳；若处于坐姿会先起立，查GetStatus', [], lambda _: self.action(kind='head_flick'))
+        self.add_method('Handstand', '头顶倒立并保持平衡，直到收到站起指令；若处于坐姿会先起立，查GetStatus', [], lambda _: self.action(kind='handstand'))
         self.add_method('SetWalkingMode', '选择walk普通脚或roller滚轮脚；roller需用户确认有滚轮。停移动并清队列，不启动舵机；再用Stand/Forward/Move/Turn。语音线速度≤0.15；Roller转向±0.25，不侧移；坐站/踢腿时不能切换',
                         [p('mode', 'walk 普通脚；roller 滚轮脚', ValueType.STRING)],
                         lambda a: self.action(kind='walking_mode', walking_mode=a['mode'].get_value()))
@@ -115,7 +116,8 @@ class DuckThing(Thing):
                     feedback_age_ms=motion.get('feedback_age_ms'),
                     recovery=motion.get('recovery', {}), feedback_hz=motion.get('feedback_hz', 0),
                     active_model=motion.get('active_model'), roller=motion.get('roller', {}),
-                    sitstand=motion.get('sitstand', {}), left_kick=motion.get('left_kick', {}),
+                    sitstand=motion.get('sitstand', {}), handstand=motion.get('handstand', {}),
+                    left_kick=motion.get('left_kick', {}),
                     right_kick=motion.get('right_kick', {}), bainian=motion.get('bainian', {}),
                     head_flick=motion.get('head_flick', {}), pick=motion.get('pick', {}),
                     roulade=motion.get('roulade', {}), obstacle_avoidance=motion.get('obstacle_avoidance', {}),

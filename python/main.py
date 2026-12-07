@@ -171,6 +171,10 @@ def sitstand(body: dict):
     try: return access.web_sitstand(body['action'])
     except (KeyError, TypeError, ValueError) as exc: raise HTTPException(400, str(exc))
 
+def handstand(body: dict):
+    try: return access.web_handstand(body['action'])
+    except (KeyError, TypeError, ValueError) as exc: raise HTTPException(400, str(exc))
+
 def right_kick(_body: dict = None):
     try: return access.web_action('kick', 'right')
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -326,6 +330,7 @@ ui.expose_api('POST', '/api/pick', pick)
 ui.expose_api('POST', '/api/roulade', roulade)
 ui.expose_api('GET', '/api/roulade-timing', controller.roulade_timing)
 ui.expose_api('POST', '/api/sitstand', sitstand)
+ui.expose_api('POST', '/api/handstand', handstand)
 ui.expose_api('POST', '/api/right_kick', right_kick)
 ui.expose_api('POST', '/api/left_kick', left_kick)
 ui.expose_api('POST', '/api/bainian', bainian)

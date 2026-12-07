@@ -40,6 +40,7 @@ OFFLINE_COMMAND_RULES = (
     ('roulade', re.compile(r'(?:翻滚|打滚|反滚|番滚|roulade|roll\s*over)', re.I), {}),
     ('bainian', re.compile(r'(?:拜年|作揖|鞠躬|拱手|bainian|bow)', re.I), {}),
     ('head_flick', re.compile(r'(?:前拱|上挑|顶球|挑球|甩头顶球|head\s*flick)', re.I), {}),
+    ('handstand', re.compile(r'(?:倒立|拿大顶|头顶倒立|handstand)', re.I), {}),
     ('quack', re.compile(r'(?:叫一声|打招呼|quack|greet)', re.I), {'emotion': 'greet'}),
 )
 

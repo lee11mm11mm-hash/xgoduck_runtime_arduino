@@ -26,6 +26,7 @@ SITSTAND_STAND_S = 1.0
 KICK_S = 0.4
 BAINIAN_S = 4.0
 HEAD_FLICK_S = 2.0
+HANDSTAND_STAND_S = 2.0
 CONTROL_PERIOD = 1.0 / 50.0
 SITTING_CALIBRATION_RETRIES = 3
 SITTING_CALIBRATION_RETRY_DELAY_S = .35
@@ -54,6 +55,9 @@ class Controller:
     head_flick_until = 0.0
     bainian_policy = None
     head_flick_policy = None
+    handstand_phase = 'idle'
+    handstand_until = 0.0
+    handstand_policy = None
 
     def __init__(self, bridge, *, imu_calibration_path=None):
         self.bridge = bridge
@@ -126,6 +130,13 @@ class Controller:
         self.head_flick_policy.action_scale = 1.0
         self.head_flick_policy.set_action_alphas(leg=0.0, head=0.0)
         self.model_message += '; ' + message
+        self.handstand_policy = Policy()
+        ok, message = self.handstand_policy.load('xgoduck_handstand.onnx')
+        if not ok:
+            raise RuntimeError(message)
+        self.handstand_policy.action_scale = 1.0
+        self.handstand_policy.set_action_alphas(leg=0.0, head=0.0)
+        self.model_message += '; ' + message
         self.recovery = Recovery(period_s=CONTROL_PERIOD)
         self.heading = HeadingHold()
         self.policy_needs_reset = True
@@ -143,6 +154,8 @@ class Controller:
         self.kick_side = None
         self.bainian_until = 0.0
         self.head_flick_until = 0.0
+        self.handstand_phase = 'idle'
+        self.handstand_until = 0.0
         self._roulade_alpha = None
         self._warm_index = 0
         self.action_preparation = None
@@ -400,6 +413,7 @@ class Controller:
                 and self.recovery.phase == 'walk' and not self.pick_active
                 and not (self._roulade_on(now) and self.action_preparation is None)
                 and self.sitstand_phase == 'idle'
+                and self.handstand_phase == 'idle'
                 and not self._trick_busy_locked() and not self._imu_job['active']) else 0.
             self.filtered = self.filter.update(fb.acc, fb.gyro, fb.angles, fb.velocities,
                 timestamp=now, imu_timestamp=self._imu_source_time, imu_ok=fb.imu_ok)
@@ -424,6 +438,7 @@ class Controller:
         return (self.mode == 'policy'
                 and self.recovery.phase == 'walk' and not self.pick_active
                 and not self._roulade_on(now) and self.sitstand_phase == 'idle'
+                and self.handstand_phase == 'idle'
                 and not self._trick_busy_locked() and not self.action_preparation
                 and not self._imu_job['active'])
 
@@ -462,7 +477,8 @@ class Controller:
             if self.mode == 'calibrate' and (any(self.cal_done) or self.cal_expected_index is not None):
                 raise ValueError('Unload all joints before calibrating the IMU.')
             if (self.action_preparation or self.pick_active or self._roulade_on(time.monotonic())
-                    or self.sitstand_phase != 'idle' or self._trick_busy_locked()):
+                    or self.sitstand_phase != 'idle' or self.handstand_phase != 'idle'
+                    or self._trick_busy_locked()):
                 raise ValueError('Wait for the current action to finish before calibrating.')
             fb = self._require_feedback(0)
             if elapsed_us(fb.sample_us, fb.imu_us)/1e6 > IMU_STALE_S:
@@ -625,6 +641,8 @@ class Controller:
                 raise ValueError('wait for action to finish before switching roller mode')
             if enabled != self.roller_mode and self.sitstand_phase != 'idle':
                 raise ValueError('stand up before switching roller mode')
+            if enabled != self.roller_mode and self.handstand_phase != 'idle':
+                raise ValueError('exit handstand before switching roller mode')
             if enabled != self.roller_mode and self._roulade_on(time.monotonic()):
                 raise ValueError('wait for roulade to finish before switching roller mode')
             if enabled != self.roller_mode:
@@ -651,7 +669,8 @@ class Controller:
     def _models(self):
         return tuple(m for m in (*self._standard_models(), self.roller_policy,
                                  *self.kick_policies.values(),
-                                 getattr(self, 'head_flick_policy', None))
+                                 getattr(self, 'head_flick_policy', None),
+                                 getattr(self, 'handstand_policy', None))
                      if m is not None)
 
     def _standard_models(self):
@@ -708,6 +727,7 @@ class Controller:
         self._stop_pick_locked()
         self._stop_roulade_locked()
         self._stop_sitstand_locked()
+        self._stop_handstand_locked()
         self._stop_kick_locked()
         self._stop_bainian_locked()
         self._stop_head_flick_locked()
@@ -750,6 +770,19 @@ class Controller:
                 self.head = [0.0]*4
             self.sitstand_phase = name
             self.sitstand_until = now+SITSTAND_STAND_S if name == 'stand' else 0.0
+            self.twist = [0.0]*3
+            self._action_first_target = name
+        elif name in ('handstand', 'handstand_stand'):
+            self.policy_needs_reset = (name == 'handstand')
+            if name == 'handstand':
+                self.mode = 'policy'
+                self.arm_pending = not self.feedback.enabled
+                self.head = [0.0]*4
+                self.handstand_phase = 'handstand'
+                self.handstand_until = 0.0
+            else:
+                self.handstand_phase = 'stand'
+                self.handstand_until = now+HANDSTAND_STAND_S
             self.twist = [0.0]*3
             self._action_first_target = name
         elif name == 'bainian':
@@ -846,6 +879,26 @@ class Controller:
                     stand_seconds=SITSTAND_STAND_S, model=self.sitstand_policy.file,
                     action_scale=self.sitstand_policy.action_scale)
 
+    def _stop_handstand_locked(self):
+        if self._action_first_target in ('handstand', 'handstand_stand'):
+            self._action_first_target = None
+        if getattr(self, 'handstand_phase', 'idle') != 'idle':
+            self.twist = [0.0]*3
+            self.recovery.fall_elapsed = 0.0
+            self.policy_needs_reset = True
+        self.handstand_phase = 'idle'
+        self.handstand_until = 0.0
+
+    def _handstand_status_locked(self, now):
+        phase = getattr(self, 'handstand_phase', 'idle')
+        until = getattr(self, 'handstand_until', 0.0)
+        model = getattr(self, 'handstand_policy', None)
+        return dict(phase=phase, active=phase != 'idle',
+                    remaining_s=max(0.0, until-now) if phase == 'stand' else 0.0,
+                    stand_seconds=HANDSTAND_STAND_S,
+                    model=model.file if model else None,
+                    action_scale=model.action_scale if model else 1.0)
+
     def _stop_kick_locked(self):
         if self._action_first_target in ('left_kick', 'right_kick'):
             self._action_first_target = None
@@ -905,6 +958,7 @@ class Controller:
                 raise ValueError('IMU feedback is stale')
             if (self.recovery.phase != 'walk' or self.pick_active
                     or self._roulade_on(now) or self.sitstand_phase != 'idle'
+                    or self.handstand_phase != 'idle'
                     or self._trick_busy_locked()):
                 raise ValueError(f'{name} only while walking upright with no other action')
             self._queue_action_locked(name, policy, now)
@@ -937,6 +991,7 @@ class Controller:
                 raise ValueError('IMU feedback is stale')
             if (self.recovery.phase != 'walk' or self.pick_active
                     or self._roulade_on(now) or self.sitstand_phase != 'idle'
+                    or self.handstand_phase != 'idle'
                     or self._trick_busy_locked()):
                 raise ValueError('kick only while walking upright with no other action')
             self._queue_action_locked(side+'_kick', self.kick_policies[side], now)
@@ -963,6 +1018,8 @@ class Controller:
             if action == 'sit':
                 if self.sitstand_phase != 'idle':
                     raise ValueError('sit/stand is already active')
+                if self.handstand_phase != 'idle':
+                    raise ValueError('exit handstand before sitting')
                 if self.pick_active or self._roulade_on(now):
                     raise ValueError('wait for pick/roulade to finish before sitting')
             else:
@@ -970,6 +1027,37 @@ class Controller:
                     raise ValueError('stand is only available after sit')
             self._queue_action_locked(action, self.sitstand_policy, now)
             return dict(self._sitstand_status_locked(now), preparing=True)
+
+    def set_handstand(self, action):
+        if action not in ('handstand', 'stand'):
+            raise ValueError('handstand action must be handstand or stand')
+        with self.lock:
+            self._require_motion_available()
+            self._check_imu_idle_locked()
+            now = time.monotonic()
+            if self.kick_until or self._other_trick_busy_locked():
+                raise ValueError('wait for action to finish before handstand')
+            if self.mode in EXCLUSIVE_MODES:
+                raise ValueError('exit calibrate/servo_debug before handstand')
+            fb = self._require_feedback(0)
+            if now-self.rx_time + elapsed_us(fb.sample_us, fb.imu_us)/1e6 > IMU_STALE_S:
+                raise ValueError('IMU feedback is stale')
+            if self.recovery.phase != 'walk':
+                raise ValueError('wait for get-up recovery before handstand')
+            if action == 'handstand':
+                if self.handstand_phase != 'idle':
+                    raise ValueError('handstand is already active')
+                if self.sitstand_phase != 'idle':
+                    raise ValueError('stand up before starting handstand')
+                if self.pick_active or self._roulade_on(now):
+                    raise ValueError('wait for pick/roulade to finish before handstand')
+                prep_name = 'handstand'
+            else:
+                if self.handstand_phase != 'handstand':
+                    raise ValueError('stand is only available during handstand')
+                prep_name = 'handstand_stand'
+            self._queue_action_locked(prep_name, self.handstand_policy, now)
+            return dict(self._handstand_status_locked(now), preparing=True)
 
     def start_pick(self):
         with self.lock:
@@ -981,6 +1069,8 @@ class Controller:
                 raise ValueError('wait for action to finish before pick')
             if self.sitstand_phase != 'idle':
                 raise ValueError('stand up before starting pick')
+            if self.handstand_phase != 'idle':
+                raise ValueError('exit handstand before starting pick')
             if self.mode not in ('shadow', 'policy'):
                 raise ValueError('pick requires shadow/policy mode')
             if self.recovery.phase != 'walk' or self.pick_active or self._roulade_on(time.monotonic()):
@@ -1000,6 +1090,8 @@ class Controller:
                 raise ValueError('wait for action to finish before roulade')
             if self.sitstand_phase != 'idle':
                 raise ValueError('stand up before starting roulade')
+            if self.handstand_phase != 'idle':
+                raise ValueError('exit handstand before starting roulade')
             if self.mode not in ('shadow', 'policy'):
                 raise ValueError('roulade requires shadow/policy mode')
             if self.recovery.phase != 'walk' or self.pick_active:
@@ -1463,6 +1555,8 @@ class Controller:
             now = time.monotonic()
             if self.sitstand_phase == 'stand' and now >= self.sitstand_until:
                 self._stop_sitstand_locked()
+            if self.handstand_phase == 'stand' and now >= self.handstand_until:
+                self._stop_handstand_locked()
             if self.kick_until and now >= self.kick_until:
                 self._stop_kick_locked()
             if self.bainian_until and now >= self.bainian_until:
@@ -1471,7 +1565,8 @@ class Controller:
                 self._stop_head_flick_locked()
             self._expire_roulade_locked(now)
             rolling = self._roulade_on(now) and self.action_preparation is None
-            if mode in ('shadow', 'policy') and not rolling:
+            handstanding = self.handstand_phase != 'idle' and self.action_preparation is None
+            if mode in ('shadow', 'policy') and not rolling and not handstanding:
                 changed = self.recovery.update(filt['grav'] if filt else [0,0,0],
                                                now, valid)
                 self.policy_needs_reset |= changed
@@ -1508,6 +1603,10 @@ class Controller:
             elif sitting:
                 twist = [1.0 if self.sitstand_phase == 'sit' else 0.0, 0.0, 0.0]
                 selected = self.sitstand_policy
+            elif handstanding:
+                twist = [1.0 if self.handstand_phase == 'handstand' else 0.0, 0.0, 0.0]
+                head, mouth = [0.0]*4, 0.0
+                selected = self.handstand_policy
             elif rolling:
                 twist, head = [0.0]*3, [0.0]*4
                 selected = self.roulade_policy
@@ -1569,7 +1668,7 @@ class Controller:
                 # Initial enable always uses measured angles.
                 target = list(fb.angles)
                 self.arm_pending = False
-                if inferring and (rolling or picking or sitting or kicking or bainian or head_flick):
+                if inferring and (rolling or picking or sitting or handstanding or kicking or bainian or head_flick):
                     self.policy_needs_reset = True
             else:
                 target = list(target)
@@ -1589,6 +1688,8 @@ class Controller:
                         self.policy_needs_reset = True
                 if sitting and self._action_first_target == 'stand':
                     self.sitstand_until = submitted+SITSTAND_STAND_S
+                if handstanding and self._action_first_target == 'handstand_stand':
+                    self.handstand_until = submitted+HANDSTAND_STAND_S
                 if kicking and self._action_first_target == self.kick_side+'_kick':
                     self.kick_until = submitted+KICK_S
                 if bainian and self._action_first_target == 'bainian':
@@ -1606,10 +1707,12 @@ class Controller:
                 idle = pending['policy']
             else:
                 if (self._roulade_on(time.monotonic()) or self.pick_active
-                        or self._trick_busy_locked() or self.sitstand_phase == 'stand'):
+                        or self._trick_busy_locked() or self.sitstand_phase == 'stand'
+                        or self.handstand_phase == 'stand'):
                     return
                 active = self.sitstand_policy if self.sitstand_phase == 'sit' else (
-                    self.policy if phase == 'walk' else self.getup_policy)
+                    self.handstand_policy if self.handstand_phase == 'handstand' else (
+                        self.policy if phase == 'walk' else self.getup_policy))
                 candidates = [p for p in self._models() if p is not active]
                 self._warm_index = (self._warm_index + 1) % len(candidates)
                 idle = candidates[self._warm_index]
@@ -1752,6 +1855,7 @@ class Controller:
             result['left_kick'] = self._kick_status_locked(now, 'left')
             result['bainian'] = self._bainian_status_locked(now)
             result['head_flick'] = self._head_flick_status_locked(now)
+            result['handstand'] = self._handstand_status_locked(now)
             if self.mode in ('shadow','policy'):
                 if self.kick_until and self.recovery.phase == 'walk':
                     result['active_model'] = self.kick_policies[self.kick_side].file
@@ -1759,6 +1863,8 @@ class Controller:
                     result['active_model'] = self.bainian_policy.file
                 elif self.head_flick_until and self.recovery.phase == 'walk':
                     result['active_model'] = self.head_flick_policy.file
+                elif self.handstand_phase != 'idle' and self.recovery.phase == 'walk':
+                    result['active_model'] = self.handstand_policy.file
                 elif self.sitstand_phase != 'idle' and self.recovery.phase == 'walk':
                     result['active_model'] = self.sitstand_policy.file
                 elif remain > 0 and not pending and self.recovery.phase == 'walk':

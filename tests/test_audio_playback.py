@@ -629,12 +629,17 @@ try:
     codec.queue_local_pcm(b'\\x10\\x01' * 1920)
     out = bytearray(1920)
     codec._output_callback(out,960,None,None)
+    assert any(out) and bytes(out) == codec.output_observer.call_args.args[0]
+    codec.clear_play_queue()
+    codec.queue_local_pcm(b'\\x10\\x01' * 1920, mouthless=True)
+    out = bytearray(1920)
+    codec._output_callback(out,960,None,None)
     assert any(out) and codec.output_observer.call_args.args[0] == bytes(1920)
     codec.clear_play_queue(clear_pcm=False)
     codec._output_callback(out,960,None,None)
     assert any(out) and codec.output_observer.call_args.args[0] == bytes(1920)
     codec.clear_play_queue()
-    codec.queue_local_pcm(b'\\x10\\x01' * 1920)
+    codec.queue_local_pcm(b'\\x10\\x01' * 1920, mouthless=True)
     codec._output_callback(out,960,None,None)
     codec.clear_play_queue()  # Discard the remaining cue and its mask together.
     speech = b'\\x20\\x02' * 960

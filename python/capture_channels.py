@@ -12,12 +12,14 @@ def hardware_channels(devices, card):
 
 
 class CaptureChannels:
-    def __init__(self, channels=1, mode='auto', rate=16000):
+    def __init__(self, channels=1, mode='auto', rate=16000, stereo_observer=None, mono_observer=None):
         if type(channels) is not int or channels not in (1, 2):
             raise ValueError('capture channels must be 1 or 2')
         if mode not in ('auto', 'left', 'right', 'average'):
             raise ValueError('invalid microphone channel mode')
         self.channels, self.mode, self.rate = channels, mode, rate
+        self.stereo_observer = stereo_observer
+        self.mono_observer = mono_observer
         self.selected = 1 if mode == 'right' and channels == 2 else 0
         self.energy = np.zeros(channels)
         self.pending = 0.
@@ -28,6 +30,12 @@ class CaptureChannels:
         x = np.asarray(samples, dtype=np.float32).reshape(-1, self.channels)
         if not len(x):
             return np.empty(0, np.float32)
+        observer = self.stereo_observer
+        if observer is not None:
+            try:
+                observer(x)
+            except Exception:
+                pass
         # This runs in a worker, not the PortAudio callback. Remove DC from the
         # energy measurement, not from the outgoing waveform.
         power = np.mean((x - x.mean(axis=0)) ** 2, axis=0)
@@ -47,7 +55,13 @@ class CaptureChannels:
             selected = self.selected
         # Average is an explicit opt-in after checking polarity. Auto retains
         # a stable channel (6 dB advantage for 0.5 s before switching).
-        return x.mean(axis=1) if self.mode == 'average' else x[:, selected].copy()
+        mono = x.mean(axis=1) if self.mode == 'average' else x[:, selected].copy()
+        if self.mono_observer is not None:
+            try:
+                self.mono_observer(mono)
+            except Exception:
+                pass
+        return mono
 
     def pcm(self, pcm):
         x = np.frombuffer(pcm, dtype='<i2').astype(np.float32) / 32768

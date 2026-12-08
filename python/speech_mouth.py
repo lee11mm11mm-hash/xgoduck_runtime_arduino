@@ -191,8 +191,11 @@ class SpeechMouthPublisher:
                 self.envelope = MouthEnvelope()
                 self.analysis_context = context
             self.analysis_until = until
-            points.extend([audible_at + offset - MOUTH_ADVANCE_S, angle]
-                          for offset, angle in self.envelope.analyse(pcm, rate))
+            now = self.clock()
+            for offset, angle in self.envelope.analyse(pcm, rate):
+                sample_at = audible_at + offset
+                if sample_at >= now:
+                    points.append([max(now, sample_at - MOUTH_ADVANCE_S), angle])
         # Only the scheduled portion still ahead of actual playback is useful.
         for offset in range(0, len(points), 8):
             if context != self.context:
@@ -291,8 +294,9 @@ class SpeechMouthMotion:
             self.override('playback stopped')
         elif utterance > self.blocked:
             for point in checked:
-                if point[0] >= now and (not self.pending or point[0] >= self.pending[-1][0]):
-                    self.pending.append(point)
+                due = max(now, point[0])
+                if not self.pending or due >= self.pending[-1][0]:
+                    self.pending.append((due, point[1]))
             if self.pending:
                 self.deadline = self.pending[-1][0] + .18
                 self.reason = 'scheduled'

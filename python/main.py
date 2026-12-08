@@ -62,6 +62,20 @@ def voice_dispatch(method, path, body):
         return access.speech(**body)
     if method == 'POST' and path == '/cancel':
         return access.cancel('voice session suspended')
+    if method == 'POST' and path == '/autonomy/perception':
+        return access.autonomy.update_perception(body)
+    if method == 'POST' and path == '/autonomy/mode':
+        if not isinstance(body, dict) or 'mode' not in body:
+            raise ValueError('mode is required')
+        return access.set_autonomy_mode(
+            body['mode'],
+            reason=body.get('reason', ''),
+            auto_stand=bool(body.get('auto_stand', False)),
+        )
+    if method == 'GET' and path == '/autonomy/status':
+        return access.autonomy.status()
+    if method == 'POST' and path == '/offline-command':
+        return access.execute_offline_command(body)
     raise ValueError('Unknown motion IPC route')
 motion_port = int(os.environ.get('DUCK_MOTION_PORT', 9531))
 voice_port = int(os.environ.get('DUCK_VOICE_PORT', 9530))
@@ -86,6 +100,8 @@ access.gamepad = gamepad_control
 tof = ToFMonitor(retry=1.)
 avoidance = ForwardAvoidance(tof, settings_path=DATA / 'obstacle-avoidance.json')
 controller.attach_forward_avoidance(avoidance)
+access.tof_reader = tof.status
+access.speak_callback = lambda speak: request(voice_port, token, '/robot-speech', speak, timeout=5)
 bridge_recovery = BridgeRecovery(controller, {
     'duck_state': controller.receive,
     'duck_diagnostics': controller.receive_diagnostics,
@@ -171,12 +187,24 @@ def sitstand(body: dict):
     try: return access.web_sitstand(body['action'])
     except (KeyError, TypeError, ValueError) as exc: raise HTTPException(400, str(exc))
 
+def handstand(body: dict):
+    try: return access.web_handstand(body['action'])
+    except (KeyError, TypeError, ValueError) as exc: raise HTTPException(400, str(exc))
+
 def right_kick(_body: dict = None):
     try: return access.web_action('kick', 'right')
     except ValueError as exc: raise HTTPException(400, str(exc))
 
 def left_kick(_body: dict = None):
     try: return access.web_action('kick', 'left')
+    except ValueError as exc: raise HTTPException(400, str(exc))
+
+def bainian(_body: dict = None):
+    try: return access.web_action('bainian')
+    except ValueError as exc: raise HTTPException(400, str(exc))
+
+def head_flick(_body: dict = None):
+    try: return access.web_action('head_flick')
     except ValueError as exc: raise HTTPException(400, str(exc))
 
 def cal_enter(_body: dict = None):
@@ -244,11 +272,67 @@ def app_version():
     return {'version': version or None}
 
 
+_AUTONOMY_FEATURE_KEYS = (
+    'vision_tracking_enabled',
+    'gesture_control_enabled',
+    'offline_commands_enabled',
+    'ambient_sound_enabled',
+)
+
+
+def autonomy_status():
+    cfg = voice_config.get()
+    out = dict(
+        access.autonomy.status(),
+        voice_reply_mode=cfg['voice_reply_mode'],
+        ai_chat_enabled=bool(cfg.get('enabled', True)),
+    )
+    for key in _AUTONOMY_FEATURE_KEYS:
+        default_val = False if key == 'offline_commands_enabled' else True
+        out[key] = bool(cfg.get(key, default_val))
+    return out
+
+
+def autonomy_update(request: Request, body: dict):
+    origin = request.headers.get('origin')
+    if (request.headers.get('x-duck-cockpit') != '1' and request.headers.get('x-device-test') != '1') or (
+            origin and urlsplit(origin).netloc != request.headers.get('host')):
+        raise HTTPException(403, 'Request origin mismatch.')
+    if not isinstance(body, dict):
+        raise HTTPException(400, 'Invalid autonomy payload.')
+    try:
+        if 'voice_reply_mode' in body:
+            mode_val = body['voice_reply_mode']
+            try:
+                voice.call('/voice-mode', {'voice_reply_mode': mode_val})
+            except OSError:
+                voice_config.update({'voice_reply_mode': mode_val})
+            access.autonomy.update_perception({'voice_reply_mode': mode_val})
+        feature_updates = {k: bool(body[k]) for k in _AUTONOMY_FEATURE_KEYS if k in body}
+        if 'ai_chat_enabled' in body:
+            feature_updates['enabled'] = bool(body['ai_chat_enabled'])
+        if feature_updates:
+            try:
+                voice.call('/config', feature_updates)
+            except OSError:
+                voice_config.update(feature_updates)
+        if 'mode' in body:
+            access.set_autonomy_mode(
+                body['mode'],
+                reason=body.get('reason', ''),
+                auto_stand=bool(body.get('auto_stand', False)),
+            )
+        return autonomy_status()
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+
 ui.expose_api('GET', '/api/version', app_version)
 ui.expose_api('GET', '/api/status', controller.status)
 ui.expose_api('GET', '/api/tof/status', tof_status)
 ui.expose_api('POST', '/api/tof/avoidance', tof_avoidance)
 ui.expose_api('GET', '/api/voice/status', voice.status)
+ui.expose_api('GET', '/api/autonomy/status', autonomy_status)
+ui.expose_api('POST', '/api/autonomy', autonomy_update)
 register_voice_region(ui, voice, voice_config)
 ui.expose_api('POST', '/api/mode', mode)
 ui.expose_api('POST', '/api/heading-hold', heading_hold)
@@ -263,8 +347,11 @@ ui.expose_api('POST', '/api/pick', pick)
 ui.expose_api('POST', '/api/roulade', roulade)
 ui.expose_api('GET', '/api/roulade-timing', controller.roulade_timing)
 ui.expose_api('POST', '/api/sitstand', sitstand)
+ui.expose_api('POST', '/api/handstand', handstand)
 ui.expose_api('POST', '/api/right_kick', right_kick)
 ui.expose_api('POST', '/api/left_kick', left_kick)
+ui.expose_api('POST', '/api/bainian', bainian)
+ui.expose_api('POST', '/api/head_flick', head_flick)
 ui.expose_api('POST', '/api/cal/enter', cal_enter)
 ui.expose_api('POST', '/api/cal/exit', cal_exit)
 ui.expose_api('POST', '/api/cal/heartbeat', cal_heartbeat)

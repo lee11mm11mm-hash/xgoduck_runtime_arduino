@@ -6,7 +6,9 @@ from collections import deque
 import threading
 import time
 import uuid
-from controller import ACTION_PREPARE_TIMEOUT_S, BRIDGE_RECOVERY_REASON, ROLLER_YAW_LIMIT, ROULADE_S
+from controller import (ACTION_PREPARE_TIMEOUT_S, BAINIAN_S, BRIDGE_RECOVERY_REASON,
+                        HEAD_FLICK_S, ROLLER_YAW_LIMIT, ROULADE_S)
+from autonomy import AutonomyEngine
 from recovery import Recovery
 from speech_mouth import OUTPUT_HZ, SpeechMouthMotion
 from motion_feedback import (LEG_IDS, HEAD_IDS, MOUTH_ID, SERVO_IDS,
@@ -18,7 +20,7 @@ REMOTE_TWIST_LIMITS = (.15, .1, 1.)
 COCKPIT_TWIST_LIMITS = (.15, .3, 1.)
 COCKPIT_LEASE_S = .4
 CALIBRATION_POSE_LEASE_S = 2.
-COCKPIT_ACTIONS = ('stand', 'sit', 'pick', 'roulade', 'left_kick', 'right_kick')
+COCKPIT_ACTIONS = ('stand', 'sit', 'handstand', 'pick', 'roulade', 'left_kick', 'right_kick', 'bainian', 'head_flick')
 COCKPIT_POSES = {
     'head_left': ('head', .3),
     'head_right': ('head', -.3),
@@ -26,8 +28,8 @@ COCKPIT_POSES = {
     'mouth_open': ('mouth', 20.),
     'mouth_close': ('mouth', 0.),
 }
-WALK_ACTIONS = ('move', 'turn', 'pick', 'roulade', 'left_kick', 'right_kick')
-TIMED_MODEL_ACTIONS = ('pick', 'roulade', 'left_kick', 'right_kick')
+WALK_ACTIONS = ('move', 'turn', 'pick', 'roulade', 'left_kick', 'right_kick', 'bainian', 'head_flick')
+TIMED_MODEL_ACTIONS = ('pick', 'roulade', 'left_kick', 'right_kick', 'bainian', 'head_flick')
 STAND_TIMEOUT_S = 5.
 VOICE_ACTION_SECONDS = 10.
 MAX_QUEUED_ACTIONS = 4
@@ -52,9 +54,14 @@ def command_link_ready(status):
 
 
 class MotionAccess:
-    def __init__(self, controller, clock=time.monotonic, remote_allowed=lambda: False):
+    def __init__(self, controller, clock=time.monotonic, remote_allowed=lambda: False,
+                 *, autonomy=None, tof_reader=None, speak_callback=None):
         self.controller, self.clock = controller, clock
         self.remote_allowed = remote_allowed
+        self.autonomy = autonomy or AutonomyEngine(clock=clock)
+        self.tof_reader = tof_reader
+        self.speak_callback = speak_callback
+        self._speak_busy = False
         self.remote_sequences = {}
         self.remote_forward_stopped = set()
         self.remote_directions = {}
@@ -118,6 +125,7 @@ class MotionAccess:
         angle_known = (not isinstance(angle, bool) and isinstance(angle, (int, float))
                        and math.isfinite(angle) and angle >= 0)
         sitstand = status.get('sitstand') or {}
+        handstand = status.get('handstand') or {}
         seated_head = allow_seated and sitstand.get('phase') == 'sit'
         tilt_limit = Recovery.FALL_DEG if ongoing or seated_head else Recovery.STAND_DEG
         if status.get('fault_hold'):
@@ -141,8 +149,10 @@ class MotionAccess:
         elif (status.get('pick') or {}).get('active') or (status.get('roulade') or {}).get('active'):
             reason = '鸭子正在执行抓取或翻滚，请等待动作结束。'
         elif ((sitstand.get('active') and not seated_head)
-              or any((status.get(name) or {}).get('active') for name in ('left_kick', 'right_kick'))):
-            reason = '鸭子正在执行坐站或踢腿，请等待动作结束。'
+              or handstand.get('active')
+              or any((status.get(name) or {}).get('active')
+                     for name in ('left_kick', 'right_kick', 'bainian', 'head_flick'))):
+            reason = '鸭子正在执行动作，请等待动作结束。'
         else:
             reason = ''
         if reason or seated_head or angle >= Recovery.STAND_DEG:
@@ -185,8 +195,11 @@ class MotionAccess:
                           move=LEG_IDS, turn=LEG_IDS, pick=SERVO_IDS,
                           roulade=self._required_ids('roulade', {'mouth': 0.}), mouth=(MOUTH_ID,),
                           sit=self._required_ids('sit', {}),
+                          handstand=self._required_ids('handstand', {}),
                           left_kick=self._required_ids('left_kick', {}),
-                          right_kick=self._required_ids('right_kick', {}))
+                          right_kick=self._required_ids('right_kick', {}),
+                          bainian=self._required_ids('bainian', {}),
+                          head_flick=self._required_ids('head_flick', {}))
             # Older status consumers still expect the voice permission field.
             return dict(owner=self.controller.input_source, voice_motion_enabled=True,
                         remote_motion_enabled=bool(self.remote_allowed()),
@@ -197,6 +210,7 @@ class MotionAccess:
                         head_feedback_ready={f'head{i+1}': feedback_ready(status, (sid,))
                                              for i, sid in enumerate(HEAD_IDS)},
                         tts_mouth=self.speech_mouth.status(),
+                        autonomy=self.autonomy.status(),
                         **self.movement_state(status, ongoing=self._locomotion_running()))
 
     def _required_ids(self, kind, payload):
@@ -208,7 +222,7 @@ class MotionAccess:
             return (MOUTH_ID,) if payload['mouth'] != self.controller.mouth else ()
         if kind == 'pick':
             return SERVO_IDS
-        if kind in ('roulade', 'sit', 'left_kick', 'right_kick'):
+        if kind in ('roulade', 'sit', 'handstand', 'left_kick', 'right_kick', 'bainian', 'head_flick'):
             return LEG_IDS + HEAD_IDS + ((MOUTH_ID,) if self.controller.mouth else ())
         ids = LEG_IDS
         if kind == 'stand':
@@ -217,11 +231,180 @@ class MotionAccess:
                 ids += (MOUTH_ID,)
         return ids
 
+    def _release_autonomy(self, reason='manual takeover'):
+        was_active = self.autonomy.suspend(reason)
+        if self.controller.input_source == 'autonomy':
+            self._zero_twist()
+            if self.gamepad and self.gamepad.enabled:
+                self.controller.input_source = 'gamepad'
+            else:
+                self.controller.input_source = 'web'
+        return was_active
+
+    def set_autonomy_mode(self, mode, *, reason='', auto_stand=False):
+        with self.lock:
+            if mode == 'off':
+                self._release_autonomy(reason or '已关闭自主模式')
+                return dict(self.autonomy.status(), ok=True)
+            c = self.controller
+            if c.mode in ('calibrate', 'servo_debug'):
+                raise ValueError('Exit calibration / servo setup first.')
+            if self.gamepad and self.gamepad.enabled:
+                raise ValueError('Gamepad owns motion; disconnect gamepad first.')
+            if getattr(c, 'battery_phase', 'normal') != 'normal':
+                raise ValueError('低电压保护中，无法开启自主模式。')
+            if mode == 'roam':
+                tof_frame = self.tof_reader() if callable(self.tof_reader) else None
+                nav = self.autonomy.navigator.analyze(tof_frame)
+                if not nav['available']:
+                    raise ValueError('ToF 测距不可用，无法开启自主漫游；可先使用原地伴随模式。')
+                status = c.status()
+                if c.mode != 'policy' or status.get('enabled') is not True:
+                    if not auto_stand:
+                        raise ValueError('请先让小鸭站起来（Walk 模式），再开启自主漫游。')
+                    self._require_feedback(status, required_ids=LEG_IDS, resume_hold=True)
+                    c.set_mode('policy')
+            self._release_cockpit()
+            result = self.autonomy.set_mode(mode, reason=reason)
+            return dict(result, ok=True)
+
+    def execute_offline_command(self, body):
+        """Execute a bounded local/offline voice command using the existing safety gates."""
+        if not isinstance(body, dict) or 'command' not in body:
+            raise ValueError('command is required')
+        cmd = body['command']
+        params = body.get('params') or {}
+        if cmd == 'stop':
+            with self.lock:
+                self._stop_motion('stopped by offline voice')
+            return {'status': 'completed', 'command': cmd, 'emotion': 'peck'}
+        if cmd in ('autonomy_roam', 'autonomy_companion', 'autonomy_off'):
+            mode = params.get('mode', 'off')
+            res = self.set_autonomy_mode(mode, reason=f'离线口令：{body.get("text", mode)}',
+                                         auto_stand=(mode == 'roam'))
+            return dict(res, command=cmd, emotion='wheee' if mode == 'roam' else 'greet')
+        if cmd == 'quack':
+            return {'status': 'completed', 'command': cmd, 'emotion': params.get('emotion', 'greet')}
+
+        # Motion commands temporarily use a local voice session lease.
+        with self.lock:
+            self._release_autonomy('offline voice command')
+            if self.voice_session is None:
+                self.voice_session = int(time.monotonic_ns())
+            self.voice_seen = self.clock()
+            session = self.voice_session
+
+        if cmd == 'stand':
+            res = self.start_action(kind='stand', session=session)
+            return dict(res, command=cmd, emotion='greet')
+        if cmd == 'sit':
+            res = self.start_action(kind='sit', session=session)
+            return dict(res, command=cmd, emotion='coo')
+        if cmd in ('move_forward', 'move_backward'):
+            vx = 0.10 if cmd == 'move_forward' else -0.10
+            dur = float(params.get('seconds', 2.0))
+            res = self.start_action(kind='move', twist=[vx, 0.0, 0.0], duration=dur, session=session)
+            return dict(res, command=cmd, emotion='chirp')
+        if cmd in ('turn_left', 'turn_right'):
+            wz = float(params.get('yaw_rate', 1.0 if cmd == 'turn_left' else -1.0))
+            if getattr(self.controller, 'roller_mode', False):
+                wz = max(-0.25, min(0.25, wz))
+            dur = float(params.get('seconds', 2.0))
+            res = self.start_action(kind='turn', twist=[0.0, 0.0, wz], duration=dur, session=session)
+            return dict(res, command=cmd, emotion='chirp')
+        if cmd in ('left_kick', 'right_kick', 'pick', 'roulade', 'bainian', 'head_flick'):
+            res = self.start_action(kind=cmd, session=session)
+            return dict(res, command=cmd, emotion='wheee')
+        if cmd == 'shake_head':
+            emo = params.get('emotion') or ''
+            res = self.shake_head(session=session, emotion=emo)
+            return dict(res, command=cmd, emotion=emo or 'confused')
+        raise ValueError(f'unsupported offline command: {cmd}')
+
+    def shake_head(self, *, session=None, emotion=None):
+        """Queue a smooth left-right-left-center head shake (safe while standing or sitting)."""
+        steps = (
+            ([None, None, 0.36, -0.06], 0.26),
+            ([None, None, -0.36, 0.06], 0.28),
+            ([None, None, 0.28, -0.04], 0.26),
+            ([0.0, 0.0, 0.0, 0.0], 0.26),
+        )
+        first = None
+        for head, dur in steps:
+            res = self.start_action(kind='head', head=head, duration=dur, session=session)
+            if first is None:
+                first = res
+        if emotion:
+            self._dispatch_autonomy_speak({'emotion': str(emotion), 'text': ''})
+        return first or {'status': 'completed'}
+
+    def _dispatch_autonomy_speak(self, speak):
+        if not callable(self.speak_callback) or self._speak_busy:
+            return
+        self._speak_busy = True
+        def worker():
+            try:
+                self.speak_callback(speak)
+            except Exception:
+                pass
+            finally:
+                self._speak_busy = False
+        threading.Thread(target=worker, name='autonomy-speak', daemon=True).start()
+
+    def _tick_autonomy_locked(self, status, movement):
+        if self.autonomy.mode == 'off':
+            if self.controller.input_source == 'autonomy':
+                self._release_autonomy('autonomy off')
+            return
+        c = self.controller
+        if (c.mode in ('calibrate', 'servo_debug')
+                or (self.gamepad and self.gamepad.enabled)
+                or getattr(c, 'battery_phase', 'normal') != 'normal'):
+            self._release_autonomy('safety or exclusive mode takeover')
+            return
+        if (c.input_source in ('voice', 'cockpit', 'gamepad')
+                or self._action_running() or self.pending):
+            return
+        tof_frame = self.tof_reader() if callable(self.tof_reader) else None
+        can_walk = (c.mode == 'policy' and movement['movement_ready'])
+        can_head = (
+            c.mode in ('policy', 'hold')
+            and status.get('enabled') is True
+            and not status.get('fault_hold')
+            and (status.get('recovery') or {}).get('phase') == 'walk'
+            and feedback_ready(status, HEAD_IDS)
+            and command_link_ready(status)
+        )
+        decision = self.autonomy.step(
+            tof_frame=tof_frame,
+            can_walk=can_walk,
+            can_head=can_head,
+            roller_mode=bool(getattr(c, 'roller_mode', False)),
+        )
+        if decision.get('downgraded') and c.input_source == 'autonomy':
+            self._zero_twist()
+        if decision['active'] and (can_walk or can_head):
+            c.input_source = 'autonomy'
+            cmd_kwargs = {}
+            if can_walk:
+                cmd_kwargs['twist'] = decision['twist']
+            elif c.input_source == 'autonomy':
+                cmd_kwargs['twist'] = [0.0, 0.0, 0.0]
+            if can_head and decision.get('head') is not None:
+                cmd_kwargs['head'] = decision['head']
+            if cmd_kwargs:
+                c.command(**cmd_kwargs, source='autonomy')
+                c.web_time = time.monotonic()
+        if decision.get('speak'):
+            self._dispatch_autonomy_speak(decision['speak'])
+
     def web_command(self, *, idle_heartbeat=False, **body):
         if type(idle_heartbeat) is not bool or (idle_heartbeat and (
                 body.get('twist') != [0., 0., 0.] or body.get('roller_release'))):
             raise ValueError('An idle heartbeat requires a neutral twist.')
         with self.lock:
+            if any(body.get(k) is not None for k in (('head', 'mouth') if idle_heartbeat else ('twist', 'head', 'mouth'))):
+                self._release_autonomy('manual web command')
             # Only the driving gesture may renew the glide. An idle panel can
             # still update head/mouth without cancelling it or extending its timeout.
             if idle_heartbeat and self.controller._roller_pose is not None:
@@ -243,6 +426,7 @@ class MotionAccess:
             raise ValueError('unknown mode')
         with self.lock:
             previous_mode = self.controller.mode
+            self._release_autonomy('manual mode takeover')
             result = self.controller.set_mode(mode)
             self.calibration_pose_deadline = None
             self._release_cockpit()
@@ -291,9 +475,17 @@ class MotionAccess:
             self._manual_action_started()
             return result
 
+    def web_handstand(self, action):
+        with self.lock:
+            self.speech_mouth.override('special action owns mouth')
+            result = self.controller.set_handstand(action)
+            self._manual_action_started()
+            return result
+
     def _manual_action_started(self):
         # The controller has accepted a local button press. Cancel old jobs
         # without stopping the special model the button just started.
+        self._release_autonomy('local action selected')
         if self.controller.input_source == 'voice':
             self.cancelled_at = self.clock()
             if self._action_running():
@@ -305,6 +497,7 @@ class MotionAccess:
 
     def web_roller(self, enabled):
         with self.lock:
+            self._release_autonomy('manual walking-model takeover')
             result = self.controller.set_roller_mode(enabled)
             self._release_cockpit()
             self.speech_mouth.override('manual walking-model takeover')
@@ -365,6 +558,9 @@ class MotionAccess:
             if len(self.cockpit_sequences) > 64:
                 del self.cockpit_sequences[next(iter(self.cockpit_sequences))]
 
+            c = self.controller
+            if kind != 'release':
+                self._release_autonomy('cockpit takeover')
             if kind == 'torque_off':
                 return self.web_mode('off')
             if kind == 'release':
@@ -463,6 +659,7 @@ class MotionAccess:
                 if kind != 'stop' and self.remote_directions.get(controller_id) == 'awaiting_release':
                     raise ValueError('Remote direction retired; release the direction key and press again.')
             if kind == 'stop':
+                self._release_autonomy('stopped by voice')
                 if remote:
                     self.remote_forward_stopped.discard(controller_id)
                     self.remote_directions.pop(controller_id, None)
@@ -474,15 +671,20 @@ class MotionAccess:
                 self._stop_motion('stopped by voice')
                 return {'status': 'completed', 'message': 'Voice motion stopped.'}
             if kind == 'torque_off':
+                self._release_autonomy('torque off')
                 self._retire_remote_directions()
                 self.cancel('torque off')
                 self.controller.set_mode('off')
                 self._release_cockpit()
                 self._stop_gamepad_travel()
                 return {'status': 'completed', 'message': 'Torque off.'}
+            if kind == 'shake_head':
+                return self.shake_head(session=session, emotion=values.get('emotion'))
             if kind not in ('stand', 'move', 'turn', 'head', 'mouth', 'pick', 'roulade',
-                            'sit', 'left_kick', 'right_kick', 'walking_mode', 'default_pose'):
+                            'sit', 'left_kick', 'right_kick', 'bainian', 'head_flick',
+                            'walking_mode', 'default_pose'):
                 raise ValueError('unsupported duck action')
+            self._release_autonomy('voice motion command')
             if getattr(self.controller, 'battery_phase', 'normal') != 'normal':
                 raise ValueError('低电压保护中，请充电后重新使能。 Low battery protection is active.')
             if remote and not self.remote_allowed():
@@ -557,6 +759,12 @@ class MotionAccess:
             elif kind in ('left_kick', 'right_kick'):
                 duration = .4
                 payload.update(head=[0.] * 4, mouth=0.)
+            elif kind == 'bainian':
+                duration = BAINIAN_S
+                payload.update(head=[0.] * 4, mouth=0.)
+            elif kind == 'head_flick':
+                duration = HEAD_FLICK_S
+                payload.update(head=[0.] * 4, mouth=0.)
             forward_latched = remote and controller_id in self.remote_forward_stopped and payload['twist'][0] > 0
             if remote and not forward_latched:
                 self.remote_forward_stopped.discard(controller_id)
@@ -577,8 +785,9 @@ class MotionAccess:
             c = self.controller
             if remote and (busy or self.cockpit_driver and self.clock() < self.cockpit_deadline
                            or c.input_source == 'gamepad' and any(c.twist)
-                           or c.mode == 'policy' and (c.action_preparation or c.sitstand_phase == 'stand' or c.pick_active
-                                                     or c.roulade_until or c.kick_until)):
+                           or c.mode == 'policy' and (c.action_preparation or c.sitstand_phase == 'stand'
+                                                     or c.handstand_phase != 'idle' or c.pick_active
+                                                     or c.roulade_until or c._trick_busy_locked())):
                 return dict(status='paused', reason='当前动作占用腿部，暂缓方向控制。')
             manual_driving = (c.input_source != 'voice' or self._action_running()
                               and self.action.get('remote_controller'))
@@ -775,13 +984,19 @@ class MotionAccess:
             c._stop_pick_locked()
             c._stop_roulade_locked()
             c._stop_kick_locked()
+            c._stop_bainian_locked()
+            c._stop_head_flick_locked()
             # Preserve the seated model's history through sit -> stand.
             if c.sitstand_phase == 'sit':
                 action = c.set_sitstand('stand')
-            elif c.sitstand_phase != 'stand':
+            elif c.handstand_phase == 'handstand':
+                action = c.set_handstand('stand')
+            elif c.sitstand_phase != 'stand' and c.handstand_phase != 'stand':
                 c.set_mode('policy')
         elif kind == 'sit':
             action = c.set_sitstand('sit')
+        elif kind == 'handstand':
+            action = c.set_handstand('handstand')
         elif kind != 'head' or c.sitstand_phase != 'sit':
             c.set_mode('policy')
         reply = c.command(**payload, source=source)
@@ -793,6 +1008,10 @@ class MotionAccess:
             action = c.start_roulade()
         elif kind in ('left_kick', 'right_kick'):
             action = c.start_kick('left' if kind == 'left_kick' else 'right')
+        elif kind == 'bainian':
+            action = c.start_bainian()
+        elif kind == 'head_flick':
+            action = c.start_head_flick()
         return dict(reply, preparing=True) if (action or {}).get('preparing') else reply
 
     def _blocked_forward(self, job, blocked):
@@ -849,6 +1068,8 @@ class MotionAccess:
         job.update(state=state, elapsed_s=round(elapsed, 3), **details)
         self.recent_actions.append(dict(job))
         self._log_action(job)
+        if job['kind'] == 'roulade' and state == 'completed':
+            self._dispatch_autonomy_speak({'emotion': 'tada', 'text': ''})
 
     def _cancel_pending(self, reason):
         while self.pending:
@@ -914,6 +1135,9 @@ class MotionAccess:
                 c._stop_pick_locked()
                 self._stop_roulade()
                 c._stop_kick_locked()
+                c._stop_bainian_locked()
+                c._stop_head_flick_locked()
+                c._stop_handstand_locked()
                 try:
                     if c.mode not in ('calibrate', 'servo_debug'):
                         c.command(twist=[0, 0, 0], mouth=0, source=c.input_source)
@@ -927,7 +1151,8 @@ class MotionAccess:
         if self.voice_session is None or self.clock() - self.voice_seen > .8:
             self.speech_mouth.override('voice unavailable')
         elif (self.action and self.action['state'] == 'running'
-              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'stand', 'sit', 'left_kick', 'right_kick')):
+              and self.action['kind'] in ('mouth', 'pick', 'roulade', 'sit', 'handstand', 'left_kick', 'right_kick',
+                                          'bainian', 'head_flick')):
             self.speech_mouth.override('explicit action owns mouth')
         else:
             self.speech_mouth.tick(status)
@@ -939,8 +1164,13 @@ class MotionAccess:
 
     @staticmethod
     def _model_active(status, kind):
-        if kind in ('sit', 'stand'):
-            return (status.get('sitstand') or {}).get('phase') == kind
+        if kind == 'handstand':
+            return (status.get('handstand') or {}).get('phase') == 'handstand'
+        if kind == 'stand':
+            return ((status.get('sitstand') or {}).get('phase') == 'stand'
+                    or (status.get('handstand') or {}).get('phase') == 'stand')
+        if kind == 'sit':
+            return (status.get('sitstand') or {}).get('phase') == 'sit'
         return bool((status.get(kind) or {}).get('active'))
 
     def _await_model(self, status):
@@ -993,8 +1223,10 @@ class MotionAccess:
                 if self.action and self.action['state'] == 'running':
                     self._finish_action('cancelled', reason='control source changed')
                 self._cancel_pending('control source changed')
+                self._tick_autonomy_locked(status, movement)
                 return
-            preparing_sit = (running and self.action.get('awaiting_model') and self.action['kind'] == 'sit'
+            preparing_sit = (running and self.action.get('awaiting_model')
+                             and self.action['kind'] in ('sit', 'handstand')
                              and self.controller.mode == 'hold')
             if self.voice_session is None or self.clock() - self.voice_seen > .8:
                 self.cancel('voice unavailable')
@@ -1016,7 +1248,8 @@ class MotionAccess:
                   and not movement['movement_ready']):
                 self._retire_remote_directions()
                 self.cancel(movement['movement_block_reason'])
-            elif (running and self.action['kind'] in ('pick', 'sit', 'left_kick', 'right_kick')
+            elif (running and self.action['kind'] in ('pick', 'sit', 'handstand', 'left_kick', 'right_kick',
+                                                      'bainian', 'head_flick')
                   and (status.get('recovery') or {}).get('phase') != 'walk'):
                 self._retire_remote_directions()
                 self.cancel('动作中断，鸭子正在恢复姿态。')
@@ -1032,6 +1265,10 @@ class MotionAccess:
                     self._stop_roulade()
                 if self.action['kind'] in ('left_kick', 'right_kick'):
                     self.controller._stop_kick_locked()
+                if self.action['kind'] == 'bainian':
+                    self.controller._stop_bainian_locked()
+                if self.action['kind'] == 'head_flick':
+                    self.controller._stop_head_flick_locked()
                 self.controller.command(twist=[0, 0, 0], mouth=0, source='voice')
                 if self.action['kind'] == 'stand':
                     self._finish_action('failed', reason='Standing not confirmed. ' + movement['movement_block_reason'])
@@ -1086,5 +1323,6 @@ class MotionAccess:
             self.speech_thread.join(timeout=2)
         self.cancel('app stopped')
         with self.lock:
+            self._release_autonomy('app stopped')
             self._release_cockpit()
             self.speech_mouth.reset()

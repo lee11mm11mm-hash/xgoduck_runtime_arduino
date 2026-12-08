@@ -30,12 +30,15 @@ function showServoAlarms(alarms) {
 }
 const actionLabels={
   pick:['Pick','叼东西'],roulade:['Roulade','翻滚'],sit:['Sit','坐下'],stand:['Stand','站起'],
-  left_kick:['Left kick','左脚踢球'],right_kick:['Right kick','右脚踢球']
+  left_kick:['Left kick','左脚踢球'],right_kick:['Right kick','右脚踢球'],
+  bainian:['Bainian','拜年'],head_flick:['Head flick','前拱上挑'],
+  handstand:['Handstand','倒立'],handstand_stand:['Stand','站起']
 };
 const modeLabels={
   shadow:['inference only','仅推理'],off:['torque off','舵机卸力'],hold:['default pose','默认姿态'],
   policy:['walk','行走'],calibrate:['calibration','标定'],servo_debug:['servo setup','舵机设置'],
-  sit:['sit','坐姿'],stand:['stand','正在站起'],left_kick:['left kick','左脚踢球'],right_kick:['right kick','右脚踢球']
+  sit:['sit','坐姿'],stand:['stand','正在站起'],left_kick:['left kick','左脚踢球'],right_kick:['right kick','右脚踢球'],
+  bainian:['bainian','拜年'],head_flick:['head flick','前拱上挑'],handstand:['handstand','倒立']
 };
 const recoveryLabels={walk:['Walking','行走中'],default_pose:['Preparing to get up','准备起身'],getup:['Getting up','正在起身'],retreat:['Returning to default stance','正在回到默认站姿']};
 const serverMessages=new Map([
@@ -135,6 +138,7 @@ function requestErrorText(error){
 let statusBusy=false, commandBusy=false, commandPending=false, rollerBusy=false;
 let rollerEnabled=false;
 let sitstandPhase='idle', sitstandBusy=false, sitstandReady=false;
+let handstandPhase='idle', handstandBusy=false, handstandReady=false;
 let kickActive=false, kickBusy=false;
 let imuCalibrationActive=false, imuReady=false;
 let imuState=null, controlModeAvailable=true;
@@ -146,7 +150,7 @@ const motionRanges={
 };
 function showPreparation(active){
   actionPreparing=!!active;
-  if(actionPreparing)for(const id of ['pick','roulade','sitstand','left_kick','right_kick','roller-mode'])$(id).disabled=true;
+  if(actionPreparing)for(const id of ['pick','roulade','sitstand','left_kick','right_kick','bainian','head_flick','handstand','roller-mode'])$(id).disabled=true;
 }
 async function post(path, body){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const x=await r.json();if(!r.ok)throw new Error(typeof x.detail==='string'&&x.detail?x.detail:'Request failed.');if(x.preparing)showPreparation(true);return x;}
 function showError(e){setText('message',()=>requestErrorText(e));}
@@ -187,17 +191,45 @@ $('roller-mode').onchange=async()=>{
 };
 $('pick').onclick=async()=>{try{await post('pick',{});setText('message',()=>t(...actionLabels.pick));}catch(e){showError(e);}};
 $('roulade').onclick=async()=>{try{await post('roulade',{});setText('message',()=>t(...actionLabels.roulade));}catch(e){showError(e);}};
+let bainianActive=false, headFlickActive=false, bainianBusy=false, headFlickBusy=false;
 function showKick(state){
   const active=!!state?.active;
   if(active!==kickActive)zero(false);
   kickActive=active;
-  for(const side of ['left','right'])$(side+'_kick').disabled=kickBusy||active||actionPreparing;
+  for(const side of ['left','right'])$(side+'_kick').disabled=kickBusy||active||bainianActive||headFlickActive||actionPreparing;
   if(active){
     document.querySelector('[data-mode="policy"]').disabled=true;
-    $('pick').disabled=$('roulade').disabled=$('sitstand').disabled=true;
+    $('pick').disabled=$('roulade').disabled=$('sitstand').disabled=$('bainian').disabled=$('head_flick').disabled=true;
     $('roller-mode').disabled=true;
   }
 }
+function showTrick(id, state, isBainian){
+  const active=!!state?.active;
+  const prev=isBainian?bainianActive:headFlickActive;
+  if(active!==prev)zero(false);
+  if(isBainian)bainianActive=active; else headFlickActive=active;
+  const busy=isBainian?bainianBusy:headFlickBusy;
+  $(id).disabled=busy||active||kickActive||bainianActive||headFlickActive||actionPreparing;
+  if(active){
+    document.querySelector('[data-mode="policy"]').disabled=true;
+    $('pick').disabled=$('roulade').disabled=$('sitstand').disabled=$('left_kick').disabled=$('right_kick').disabled=true;
+    $('roller-mode').disabled=true;
+  }
+}
+$('bainian').onclick=async()=>{
+  if(bainianBusy||bainianActive||kickActive||headFlickActive||actionPreparing)return;
+  bainianBusy=true;$('bainian').disabled=true;
+  try{showTrick('bainian',await post('bainian',{}),true);setText('message',()=>t(...actionLabels.bainian));}
+  catch(e){showError(e);}
+  finally{bainianBusy=false;$('bainian').disabled=bainianActive||kickActive||headFlickActive||actionPreparing;}
+};
+$('head_flick').onclick=async()=>{
+  if(headFlickBusy||headFlickActive||kickActive||bainianActive||actionPreparing)return;
+  headFlickBusy=true;$('head_flick').disabled=true;
+  try{showTrick('head_flick',await post('head_flick',{}),false);setText('message',()=>t(...actionLabels.head_flick));}
+  catch(e){showError(e);}
+  finally{headFlickBusy=false;$('head_flick').disabled=headFlickActive||kickActive||bainianActive||actionPreparing;}
+};
 for(const side of ['left','right'])$(side+'_kick').onclick=async()=>{
   if(kickBusy||kickActive||actionPreparing)return;
   kickBusy=true;
@@ -216,15 +248,15 @@ function showSitstand(state){
   if(phase!==sitstandPhase)zero(false);
   sitstandPhase=phase;
   setText('sitstand',()=>t(...actionLabels[phase==='idle'?'sit':'stand']));
-  $('sitstand').disabled=sitstandBusy||phase==='stand'||!sitstandReady||kickActive||actionPreparing;
+  $('sitstand').disabled=sitstandBusy||phase==='stand'||!sitstandReady||handstandPhase!=='idle'||kickActive||actionPreparing;
   if(phase!=='idle'){
     document.querySelector('[data-mode="policy"]').disabled=true;
-    $('pick').disabled=$('roulade').disabled=true;
+    $('pick').disabled=$('roulade').disabled=$('handstand').disabled=true;
     $('roller-mode').disabled=true;
   }
 }
 $('sitstand').onclick=async()=>{
-  if(sitstandBusy||sitstandPhase==='stand'||!sitstandReady||actionPreparing)return;
+  if(sitstandBusy||sitstandPhase==='stand'||!sitstandReady||handstandPhase!=='idle'||actionPreparing)return;
   const action=sitstandPhase==='sit'?'stand':'sit';
   sitstandBusy=true;showSitstand({phase:sitstandPhase});
   try{
@@ -233,13 +265,35 @@ $('sitstand').onclick=async()=>{
   }catch(e){showError(e);}
   finally{sitstandBusy=false;showSitstand({phase:sitstandPhase});}
 };
+function showHandstand(state){
+  const phase=state?.phase||'idle';
+  if(phase!==handstandPhase)zero(false);
+  handstandPhase=phase;
+  setText('handstand',()=>t(...actionLabels[phase==='idle'?'handstand':'handstand_stand']));
+  $('handstand').disabled=handstandBusy||phase==='stand'||!handstandReady||sitstandPhase!=='idle'||kickActive||actionPreparing;
+  if(phase!=='idle'){
+    document.querySelector('[data-mode="policy"]').disabled=true;
+    $('pick').disabled=$('roulade').disabled=$('sitstand').disabled=true;
+    $('roller-mode').disabled=true;
+  }
+}
+$('handstand').onclick=async()=>{
+  if(handstandBusy||handstandPhase==='stand'||!handstandReady||sitstandPhase!=='idle'||actionPreparing)return;
+  const action=handstandPhase==='handstand'?'stand':'handstand';
+  handstandBusy=true;showHandstand({phase:handstandPhase});
+  try{
+    const r=await post('handstand',{action});showHandstand(r);
+    setText('message',()=>action==='handstand'?t('Handstanding','正在倒立'):t('Standing up','正在站起'));
+  }catch(e){showError(e);}
+  finally{handstandBusy=false;showHandstand({phase:handstandPhase});}
+};
 $('stop').onclick=()=>{zero();setMode('off')};
 const keys=new Set(), sticks={left:{x:0,y:0},right:{x:0,y:0}}, resetSticks=[];
 let motion=[0,0,0], targetMotion=[0,0,0];
 let rollerReleasing=false, stopPending=false;
 const deadzone=v=>Math.abs(v)<=.15?0:v;
 function updateMotion(){
-  if(kickActive||imuCalibrationActive){targetMotion=[0,0,0];return;}
+  if(kickActive||bainianActive||headFlickActive||imuCalibrationActive){targetMotion=[0,0,0];return;}
   const key=(a,b)=>keys.has(a)-keys.has(b);
   const limits=motionRanges[rollerEnabled?'roller':'walk'];
   const forward=deadzone(sticks.left.y);
@@ -443,7 +497,7 @@ $('rl').textContent=s.inference_hz.toFixed(1)+' Hz';
 $('servos').textContent=(s.servo_ids?.length||0)+'/15';
 showServoAlarms(s.servo_alarms);
 setText('imu',()=>s.imu_ok?t('online','在线'):t('offline','离线'));
-const mode=s.left_kick?.active?'left_kick':s.right_kick?.active?'right_kick':s.sitstand?.active?s.sitstand.phase:s.mode;
+const mode=s.left_kick?.active?'left_kick':s.right_kick?.active?'right_kick':s.bainian?.active?'bainian':s.head_flick?.active?'head_flick':s.sitstand?.active?s.sitstand.phase:s.mode;
 setText('mode',()=>{
   const torque=s.enabled?t(' · enabled',' · 舵机已使能'):t(' · torque off',' · 舵机卸力');
   return t(...(modeLabels[mode]||[mode,mode]))+(mode==='off'&&!s.enabled?'':torque);
@@ -465,21 +519,31 @@ imuFilters.forEach(([id,key])=>{if(document.activeElement!==$(id)){$(id).value=s
 const recovery=s.recovery, pick=s.pick, roulade=s.roulade, sitstand=s.sitstand, rightKick=s.right_kick;
 showPreparation(s.action_preparation?.active);
 const kick=s.left_kick?.active?s.left_kick:rightKick;
-const sitActive=!!sitstand?.active, kickRunning=!!kick?.active;
-sitstandReady=!!sitstand&&!!s.control_ready&&recovery?.phase==='walk'&&!pick?.active&&!roulade?.active&&!kickRunning&&!actionPreparing;
+const sitActive=!!sitstand?.active, handstandActive=!!s.handstand?.active, kickRunning=!!kick?.active;
+const bainianRunning=!!s.bainian?.active, headFlickRunning=!!s.head_flick?.active;
+const trickRunning=kickRunning||bainianRunning||headFlickRunning;
+sitstandReady=!!sitstand&&!!s.control_ready&&recovery?.phase==='walk'&&!handstandActive&&!pick?.active&&!roulade?.active&&!trickRunning&&!actionPreparing;
+handstandReady=!!s.handstand&&!!s.control_ready&&recovery?.phase==='walk'&&!sitActive&&!pick?.active&&!roulade?.active&&!trickRunning&&!actionPreparing;
 showSitstand(sitstand);
+showHandstand(s.handstand);
+showTrick('bainian', s.bainian, true);
+showTrick('head_flick', s.head_flick, false);
 showKick(kick);
-document.querySelector('[data-mode="policy"]').disabled=!s.control_ready||sitActive||kickRunning;
-$('roller-mode').disabled=rollerBusy||sitActive||kickRunning||actionPreparing;
+document.querySelector('[data-mode="policy"]').disabled=!s.control_ready||sitActive||handstandActive||trickRunning;
+$('roller-mode').disabled=rollerBusy||sitActive||handstandActive||trickRunning||actionPreparing;
 const upright=(s.mode==='shadow'||s.mode==='policy')&&recovery&&recovery.active&&recovery.phase==='walk';
-$('pick').disabled=actionPreparing||sitActive||kickRunning||!upright||(pick&&pick.active)||(roulade&&roulade.active);
+$('pick').disabled=actionPreparing||sitActive||handstandActive||trickRunning||!upright||(pick&&pick.active)||(roulade&&roulade.active);
 $('roulade').disabled=$('pick').disabled;
 for(const side of ['left','right'])$(side+'_kick').disabled=kickBusy||!s[side+'_kick']||!s.control_ready||$('pick').disabled;
+$('bainian').disabled=bainianBusy||!s.bainian||!s.control_ready||$('pick').disabled;
+$('head_flick').disabled=headFlickBusy||!s.head_flick||!s.control_ready||$('pick').disabled;
 if(recovery){
   const phaseLabel=()=>{
     const preparingLabel=t(...(actionLabels[s.action_preparation?.action]||['action','动作']));
     return s.action_preparation?.active?t(`Preparing ${preparingLabel}`,`准备${preparingLabel}`)
       :kickRunning?t(...actionLabels[kick.side==='left'?'left_kick':'right_kick'])
+      :bainianRunning?t(...actionLabels.bainian)
+      :headFlickRunning?t(...actionLabels.head_flick)
       :sitActive?(sitstand.phase==='sit'?t('Sitting','坐姿'):t('Standing up','正在站起'))
       :roulade?.active?t(...actionLabels.roulade)
       :pick?.active?t(...actionLabels.pick)
@@ -488,7 +552,7 @@ if(recovery){
   setText('recovery-phase',()=>recovery.active?phaseLabel():t('idle','待机'));
   setText('active-model',()=>recovery.active?phaseLabel():'—');
   $('tilt-angle').textContent=recovery.angle_deg==null?'—':recovery.angle_deg.toFixed(1)+'°';
-  const walking=recovery.phase==='walk'&&!actionPreparing&&!kickRunning&&!sitActive&&!roulade?.active&&!pick?.active;
+  const walking=recovery.phase==='walk'&&!actionPreparing&&!trickRunning&&!sitActive&&!roulade?.active&&!pick?.active;
   setText('recovery-timer',()=>!recovery.active?t('Stopped','已停止'):walking?t('Ready','就绪'):phaseLabel());
 }
 updateControlsForImuCalibration();

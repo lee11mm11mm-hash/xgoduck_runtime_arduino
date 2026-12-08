@@ -25,7 +25,7 @@
       online:'Duck online', reconnecting:'Reconnecting', disconnected:'Disconnected', waitingFeedback:'Waiting for feedback', feedback:'{hz} Hz feedback · {torque}', torqueOn:'Torque on', torqueOff:'Torque off',
       modeShadow:'Inference only', modeOff:'Torque off', modeHold:'Default pose', modePolicy:'Walk', modeCalibrate:'Calibration', modeServo:'Servo setup',
       moveStick:'Move / strafe', moveStickRoller:'Forward / back', turnStick:'Turn in place', motionActions:'Motion actions',
-      actionStand:'Stand up', actionSit:'Sit', actionPick:'Pick up', actionRoll:'Roll over', actionKickLeft:'Left kick', actionKickRight:'Right kick', actionStop:'Stop',
+      actionStand:'Stand up', actionSit:'Sit', actionPick:'Pick up', actionRoll:'Roll over', actionKickLeft:'Left kick', actionKickRight:'Right kick', actionBainian:'Bainian', actionHeadFlick:'Head flick', actionHandstand:'Handstand', actionStop:'Stop',
       keyboardControls:'Keyboard shortcuts', keyboardTravel:'Forward / back', keyboardStrafe:'Strafe', keyboardTurn:'Turn', keyboardSpace:'Space', keyboardStop:'Stop',
       actionHeadLeft:'Look left', actionHeadRight:'Look right', actionHeadCenter:'Centre head', actionMouthOpen:'Open beak', actionMouthClose:'Close beak',
       poseRoller:'Switch from Roller to Walk to use the head controls.',
@@ -65,7 +65,12 @@
       tofTitle:'ToF live depth',tofCenter:'Centre distance',tofNearest:'Nearest distance',tofNear:'Near',tofFar:'Far · 2 m+',tofCollapse:'Collapse',tofExpand:'Expand',tofValid:'{count} / 64 valid zones',tofTiming:'{hz} Hz · {age} ms ago',
       tofStarting:'Connecting',tofLive:'Live',tofAbsent:'Not connected',tofOffline:'Offline',tofError:'Sensor error',tofUnavailable:'Unavailable',tofDisconnected:'Disconnected',tofStale:'Stale data',tofEmpty:'No valid target',
       tofGrid:'8×8 depth heatmap',tofGridDescription:'8×8 depth heatmap, {count} valid zones, centre {distance}',tofZone:'Row {row}, column {column}: {distance} mm',tofZoneInvalid:'Row {row}, column {column}: no valid distance',
-      tofRpcMissing:'The current firmware has no ToF read interface.',tofReadFailed:'Unable to read ToF. Camera and audio remain available.',tofSensorError:'Sensor offline or read failed. Check its connection.',tofNotConnected:'No ToF detected. Check the Qwiic connection.',tofStaleHint:'No fresh frame. Previous distances have been hidden.',tofNoTarget:'No valid target. Try an object in front of the sensor.',tofConnectionLost:'Connection lost. Waiting to reconnect…',tofWaiting:'Waiting for a real sensor frame…'
+      tofRpcMissing:'The current firmware has no ToF read interface.',tofReadFailed:'Unable to read ToF. Camera and audio remain available.',tofSensorError:'Sensor offline or read failed. Check its connection.',tofNotConnected:'No ToF detected. Check the Qwiic connection.',tofStaleHint:'No fresh frame. Previous distances have been hidden.',tofNoTarget:'No valid target. Try an object in front of the sensor.',tofConnectionLost:'Connection lost. Waiting to reconnect…',tofWaiting:'Waiting for a real sensor frame…',
+      autonomyTitle:'Autonomy & Duck-speak',autonomyOff:'Auto: Off',autonomyCompanion:'Companion',autonomyRoam:'Roam',
+      voiceModeRobotese:'Duck-speak',voiceModeHuman:'Human voice',
+      autonomySound:'Sound {deg}°',autonomyVision:'Seen: {label}',autonomyAmbient:'Audio: {label}',autonomyOfflineCmd:'Local cmd: {cmd}',
+      voiceActiveAiLocal:'Voice: AI + Local',voiceActiveAiOnly:'Voice: AI Chat',voiceActiveLocalOnly:'Voice: Local Cmds',voiceActiveAiWait:'Voice: AI Connecting',voiceActiveOff:'Voice: Off',
+      modelSwitchesTitle:'On-device model switches',modelAiChat:'AI Voice',modelVision:'Vision Track',modelGesture:'Gestures',modelOfflineCmd:'Offline Cmds',modelAmbient:'Ambient Audio',switchOn:'On',switchOff:'Off'
     },
     zh: {
       ...window.DuckPageStrings?.zh,
@@ -92,7 +97,7 @@
       online:'小鸭在线', reconnecting:'正在重新连接', disconnected:'连接已断开', waitingFeedback:'等待反馈', feedback:'反馈 {hz} Hz · {torque}', torqueOn:'舵机已使能', torqueOff:'舵机卸力',
       modeShadow:'仅推理', modeOff:'舵机卸力', modeHold:'默认姿态', modePolicy:'行走', modeCalibrate:'校准', modeServo:'舵机设置',
       moveStick:'前后 / 侧移', moveStickRoller:'前进 / 后退', turnStick:'原地转向', motionActions:'动作控制',
-      actionStand:'站起来', actionSit:'坐下', actionPick:'叼东西', actionRoll:'翻滚', actionKickLeft:'左脚踢球', actionKickRight:'右脚踢球', actionStop:'停止移动',
+      actionStand:'站起来', actionSit:'坐下', actionPick:'叼东西', actionRoll:'翻滚', actionKickLeft:'左脚踢球', actionKickRight:'右脚踢球', actionBainian:'拜年', actionHeadFlick:'前拱上挑', actionHandstand:'倒立', actionStop:'停止移动',
       keyboardControls:'键盘快捷键', keyboardTravel:'前进 / 后退', keyboardStrafe:'侧移', keyboardTurn:'转向', keyboardSpace:'空格', keyboardStop:'停止',
       actionHeadLeft:'向左转头', actionHeadRight:'向右转头', actionHeadCenter:'头部回中', actionMouthOpen:'张嘴', actionMouthClose:'闭嘴',
       poseRoller:'转头需要从滚轮模式切换到普通行走模式。',
@@ -132,7 +137,12 @@
       tofTitle:'ToF 实时测距',tofCenter:'中心距离',tofNearest:'最近距离',tofNear:'近',tofFar:'远 · 2 m+',tofCollapse:'收起',tofExpand:'展开',tofValid:'有效分区 {count} / 64',tofTiming:'{hz} Hz · {age} ms 前',
       tofStarting:'正在连接',tofLive:'实时',tofAbsent:'未连接',tofOffline:'已离线',tofError:'传感器异常',tofUnavailable:'暂不可用',tofDisconnected:'连接中断',tofStale:'数据已过期',tofEmpty:'无有效目标',
       tofGrid:'8×8 深度热力图',tofGridDescription:'8×8 深度热力图，有效分区 {count} 个，中心 {distance}',tofZone:'第 {row} 行第 {column} 列：{distance} mm',tofZoneInvalid:'第 {row} 行第 {column} 列：无有效距离',
-      tofRpcMissing:'当前固件未注册 ToF 读取接口。',tofReadFailed:'暂时无法读取 ToF，摄像头和音频可继续使用。',tofSensorError:'传感器离线或读取失败，请检查连接。',tofNotConnected:'未检测到 ToF，请检查 Qwiic 连接。',tofStaleHint:'未收到新帧，已隐藏旧的距离。',tofNoTarget:'无有效测距目标，请将物体放到传感器前方。',tofConnectionLost:'连接已中断，正在等待重连…',tofWaiting:'正在等待传感器的真实数据…'
+      tofRpcMissing:'当前固件未注册 ToF 读取接口。',tofReadFailed:'暂时无法读取 ToF，摄像头和音频可继续使用。',tofSensorError:'传感器离线或读取失败，请检查连接。',tofNotConnected:'未检测到 ToF，请检查 Qwiic 连接。',tofStaleHint:'未收到新帧，已隐藏旧的距离。',tofNoTarget:'无有效测距目标，请将物体放到传感器前方。',tofConnectionLost:'连接已中断，正在等待重连…',tofWaiting:'正在等待传感器的真实数据…',
+      autonomyTitle:'自主模式与机器人语',autonomyOff:'自主：关',autonomyCompanion:'原地伴随',autonomyRoam:'自主漫游',
+      voiceModeRobotese:'机器人鸭语',voiceModeHuman:'人声回复',
+      autonomySound:'声源 {deg}°',autonomyVision:'识别: {label}',autonomyAmbient:'环境声: {label}',autonomyOfflineCmd:'本地口令: {cmd}',
+      voiceActiveAiLocal:'当前语音: AI对话 + 本地口令',voiceActiveAiOnly:'当前语音: AI对话',voiceActiveLocalOnly:'当前语音: 仅本地口令',voiceActiveAiWait:'当前语音: AI等待连接',voiceActiveOff:'当前语音: 已关闭',
+      modelSwitchesTitle:'端侧模型开关',modelAiChat:'AI 语音',modelVision:'视觉追踪',modelGesture:'手势控制',modelOfflineCmd:'离线口令',modelAmbient:'环境声',switchOn:'开',switchOff:'关'
     }
   };
   const systemLanguage=()=>/^zh(?:[-_]|$)/i.test(navigator.languages?.[0]||navigator.language||'en')?'zh':'en';

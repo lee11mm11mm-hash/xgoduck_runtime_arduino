@@ -11,7 +11,7 @@ MCP_MAX_LINEAR_SPEED = .15
 
 class DuckThing(Thing):
     def __init__(self, port, token, settings=None, session=None, clock=time.monotonic, sound_player=None):
-        super().__init__('Duck', 'XGO Duck 双足机器鸭：站立、坐下、行走、滚轮、转向、左右踢球、头部、嘴部、抓取和翻滚')
+        super().__init__('Duck', 'XGO Duck 双足机器鸭：站立、坐下、倒立、行走、滚轮、转向、左右踢球、拜年、前拱上挑、头部、嘴部、抓取和翻滚')
         self.port, self.token = port, token
         self.session = session
         self.clock = clock
@@ -62,6 +62,9 @@ class DuckThing(Thing):
                          p('head3', '左右转头 yaw，±0.5 rad', required=False),
                          p('head4', '头部侧倾 roll，±0.5 rad', required=False)],
                         lambda a: self.action(kind='head', head=[a['head'+str(i)].get_value() for i in range(1, 5)], duration=1))
+        self.add_method('ShakeHead', '连贯左右摇头拒绝（站立或坐姿可用）；可选配合发出嫌弃/恶心等情绪鸭叫',
+                        [p('emotion', '可选情绪，如 disgust/confused', ValueType.STRING, required=False)],
+                        lambda a: self.shake_head(a['emotion'].get_value()))
         self.add_method('SetMouth', '设置嘴部开合角度', [p('degrees', '0–30 度')],
                         lambda a: self.action(kind='mouth', mouth=a['degrees'].get_value(), duration=1))
         self.add_method('Pick', '抓取约4秒；若处于坐姿，板端会先起立再抓取', [], lambda _: self.action(kind='pick'))
@@ -70,12 +73,22 @@ class DuckThing(Thing):
                         [], lambda _: self.action(kind='sit'))
         self.add_method('LeftKick', '左脚踢球约0.4秒；若处于坐姿会先起立，站稳后踢，查GetStatus', [], lambda _: self.action(kind='left_kick'))
         self.add_method('RightKick', '右脚踢球约0.4秒；若处于坐姿会先起立，站稳后踢，查GetStatus', [], lambda _: self.action(kind='right_kick'))
+        self.add_method('Bainian', '站立作揖拜年约4秒，之后自动起身站稳；若处于坐姿会先起立，查GetStatus', [], lambda _: self.action(kind='bainian'))
+        self.add_method('HeadFlick', '前拱上挑顶球约2秒，甩头上挑后顺势站稳；若处于坐姿会先起立，查GetStatus', [], lambda _: self.action(kind='head_flick'))
+        self.add_method('Handstand', '头顶倒立并保持平衡，直到收到站起指令；若处于坐姿会先起立，查GetStatus', [], lambda _: self.action(kind='handstand'))
         self.add_method('SetWalkingMode', '选择walk普通脚或roller滚轮脚；roller需用户确认有滚轮。停移动并清队列，不启动舵机；再用Stand/Forward/Move/Turn。语音线速度≤0.15；Roller转向±0.25，不侧移；坐站/踢腿时不能切换',
                         [p('mode', 'walk 普通脚；roller 滚轮脚', ValueType.STRING)],
                         lambda a: self.action(kind='walking_mode', walking_mode=a['mode'].get_value()))
         self.add_method('GetToF', '读取前方ToF距离和8×8测距阵列，单位mm；报告有效性、帧号和帧龄。'
                         '测距不可用时说明原因，不把空值当0；只能测距离，不能据此识别物体，不启动运动',
                         [], lambda _: self.read_tof())
+        self.add_method('SetAutonomy', '切换自主模式：off关闭、companion原地伴随(听声看人不动脚)、roam自主漫游(ToF避障巡游+声视互动)',
+                        [p('mode', 'off/companion/roam', ValueType.STRING)],
+                        lambda a: self.set_autonomy(a['mode'].get_value()))
+        if settings is not None:
+            self.add_method('SetVoiceMode', '切换语音回复模式：robotese仿生鸭语(听懂人话但不说人话)、human普通人声TTS',
+                            [p('mode', 'robotese/human', ValueType.STRING)],
+                            lambda a: self.set_voice_mode(settings, a['mode'].get_value()))
         self.add_method('Stop', '立即停止当前动作并清空排队，速度归零，保留平衡控制', [], lambda _: self.action(kind='stop'))
         self.add_method('TorqueOff', '释放所有舵机，双足机器人可能倒下；仅在明确要求卸力时使用', [],
                         lambda _: self.action(kind='torque_off'))
@@ -103,10 +116,26 @@ class DuckThing(Thing):
                     feedback_age_ms=motion.get('feedback_age_ms'),
                     recovery=motion.get('recovery', {}), feedback_hz=motion.get('feedback_hz', 0),
                     active_model=motion.get('active_model'), roller=motion.get('roller', {}),
-                    sitstand=motion.get('sitstand', {}), left_kick=motion.get('left_kick', {}),
-                    right_kick=motion.get('right_kick', {}), pick=motion.get('pick', {}),
+                    sitstand=motion.get('sitstand', {}), handstand=motion.get('handstand', {}),
+                    left_kick=motion.get('left_kick', {}),
+                    right_kick=motion.get('right_kick', {}), bainian=motion.get('bainian', {}),
+                    head_flick=motion.get('head_flick', {}), pick=motion.get('pick', {}),
                     roulade=motion.get('roulade', {}), obstacle_avoidance=motion.get('obstacle_avoidance', {}),
                     error=' '.join(problem for problem in problems if problem))
+
+    def set_autonomy(self, mode):
+        if not isinstance(mode, str) or mode not in ('off', 'companion', 'roam'):
+            raise ValueError('mode must be off, companion, or roam')
+        result = request(self.port, self.token, '/autonomy/mode', {'mode': mode, 'auto_stand': mode == 'roam'})
+        return dict(status='success', autonomy=result, message=result.get('reason') or f'Autonomy set to {mode}.')
+
+    @staticmethod
+    def set_voice_mode(settings, mode):
+        if not isinstance(mode, str) or mode not in ('robotese', 'human'):
+            raise ValueError('mode must be robotese or human')
+        settings.update({'voice_reply_mode': mode})
+        return dict(status='success', voice_reply_mode=mode,
+                    message='已切换为机器人鸭语模式（听懂人话，不说人话）。' if mode == 'robotese' else '已切换为普通人声回复模式。')
 
     def read_tof(self):
         data = request(self.port, self.token, '/tof')
@@ -129,6 +158,12 @@ class DuckThing(Thing):
         return {'status': 'success', 'execution': result,
                 'message': 'Queued; not started yet. Use GetStatus for completion.' if result.get('status') == 'queued' else
                            'Request accepted. Use GetStatus to check completion; physical success is not evaluated.'}
+
+    def shake_head(self, emotion=None):
+        body = {'kind': 'shake_head'}
+        if emotion:
+            body['emotion'] = emotion
+        return self.action(**body)
 
     def forward(self, seconds=None, pace=None):
         pace = 'normal' if pace is None else pace

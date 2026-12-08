@@ -55,8 +55,9 @@
   function mode() {
     const exclusive = gamepadActive || robot?.input_source === 'gamepad' || ['calibrate','servo_debug'].includes(robot?.mode);
     const seated = robot?.sitstand?.phase === 'sit';
-    const active = ['pick','roulade','left_kick','right_kick'].find(kind => robot?.[kind]?.active)
-      || (robot?.sitstand?.phase === 'stand' ? 'stand' : null);
+    const handstanding = robot?.handstand?.phase === 'handstand';
+    const active = ['pick','roulade','left_kick','right_kick','bainian','head_flick'].find(kind => robot?.[kind]?.active)
+      || (robot?.sitstand?.phase === 'stand' || robot?.handstand?.phase === 'stand' ? 'stand' : null);
     const usable = robot?.control_ready === true && !exclusive && !robot.battery?.low;
     const upright = usable && robot.enabled === true && !robot.fault_hold && robot.recovery?.phase === 'walk';
     const angle = robot?.recovery?.angle_deg;
@@ -66,7 +67,7 @@
     const gravity = robot?.gravity;
     const holdUpright = upright && robot.mode === 'hold' && Array.isArray(gravity) && gravity.length === 3
       && -gravity[2] > Math.cos(standAngle * Math.PI / 180) * Math.hypot(...gravity);
-    const free = !seated && !active;
+    const free = !seated && !handstanding && !active;
     return {exclusive, seated, active, usable, ready:free && walkingUpright && angle < (gesture ? fallAngle : standAngle),
       canSit:free && !robot?.action_preparation?.active && (holdUpright || walkingUpright && angle < standAngle)};
   }

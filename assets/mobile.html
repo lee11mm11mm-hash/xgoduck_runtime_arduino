@@ -118,6 +118,9 @@
             <button type="button" data-motion="roulade" data-i18n="actionRoll" disabled>翻滚</button>
             <button type="button" data-motion="left_kick" data-i18n="actionKickLeft" disabled>左脚踢球</button>
             <button type="button" data-motion="right_kick" data-i18n="actionKickRight" disabled>右脚踢球</button>
+            <button type="button" data-motion="bainian" data-i18n="actionBainian" disabled>拜年</button>
+            <button type="button" data-motion="head_flick" data-i18n="actionHeadFlick" disabled>前拱上挑</button>
+            <button type="button" data-motion="handstand" data-i18n="actionHandstand" disabled>倒立</button>
           </div>
           <div class="pose-actions" role="group" aria-label="姿态控制" data-i18n-aria-label="poseActions">
             <button type="button" data-motion="default_pose" data-i18n="modeHold" disabled>默认姿态</button>
@@ -138,6 +141,20 @@
             <button type="button" data-duck-sound="wheee" data-i18n="duckWheee" disabled>兴奋</button>
           </div>
           <p id="duckSoundStatus" class="duck-call-status" role="status"></p>
+          <div id="autonomyControls" class="autonomy-row" role="group" aria-label="自主模式与机器人语" data-i18n-aria-label="autonomyTitle">
+            <button type="button" data-autonomy="off" aria-pressed="true" data-i18n="autonomyOff">自主：关</button>
+            <button type="button" data-autonomy="companion" aria-pressed="false" data-i18n="autonomyCompanion">原地伴随</button>
+            <button type="button" data-autonomy="roam" aria-pressed="false" data-i18n="autonomyRoam">自主漫游</button>
+            <button id="voiceReplyMode" type="button" role="switch" aria-checked="true" data-i18n="voiceModeRobotese">机器人鸭语</button>
+          </div>
+          <div id="autonomyModels" class="autonomy-row" role="group" aria-label="端侧模型开关" data-i18n-aria-label="modelSwitchesTitle">
+            <button type="button" data-autonomy-feature="ai_chat_enabled" role="switch" aria-checked="true" data-i18n="modelAiChat">AI 语音</button>
+            <button type="button" data-autonomy-feature="vision_tracking_enabled" role="switch" aria-checked="true" data-i18n="modelVision">视觉追踪</button>
+            <button type="button" data-autonomy-feature="gesture_control_enabled" role="switch" aria-checked="true" data-i18n="modelGesture">手势控制</button>
+            <button type="button" data-autonomy-feature="offline_commands_enabled" role="switch" aria-checked="false" data-i18n="modelOfflineCmd">离线口令</button>
+            <button type="button" data-autonomy-feature="ambient_sound_enabled" role="switch" aria-checked="true" data-i18n="modelAmbient">环境声</button>
+          </div>
+          <p id="autonomyStatus" class="autonomy-status" role="status"></p>
         </div>
         <button type="button" class="stop-action" data-motion="stop" data-i18n="actionStop" disabled>停止移动</button>
         <button id="openActions" class="compact-only" type="button" aria-haspopup="dialog" aria-controls="actionsDialog" data-i18n="moreActions">更多</button>
